@@ -27,6 +27,7 @@ STALE_LOGIN_2FA_DAYS = 7
 HIGH_VALUE_ORDER_LIMIT = 100
 ORDER_STATUSES = ("pending", "confirmed", "preparing", "ready", "completed", "cancelled")
 MANUAL_ORDER_STATUSES = tuple(status for status in ORDER_STATUSES if status != "ready")
+DEFAULT_COLLECTION_NAMES = ("Morning", "Afternoon", "Dinner")
 TICKET_TIMEZONE = ZoneInfo("Africa/Harare")
 COMMON_WEAK_PASSWORDS = {
     "password",
@@ -1119,9 +1120,25 @@ def register_routes(app):
             if not token or not secrets.compare_digest(token, request.form.get("csrf_token", "")):
                 return "Session expired. Reload the timetable.", 403
             window_id = request.form.get("window_id", type=int)
-            if window_id is None:
+            action = request.form.get("action")
+            if action == "add":
+                name = request.form.get("name", "").strip()
+                if not 1 <= len(name) <= 60 or name.casefold() in {label.casefold() for label in DEFAULT_COLLECTION_NAMES}:
+                    flash("Choose a name for the custom window that differs from the default names.", "danger")
+                    return redirect(url_for("collection_timetable"))
+                window = CollectionWindow(name=name)
+            elif window_id is not None:
+                window = db.get_or_404(CollectionWindow, window_id)
+            else:
                 return "Select an existing collection window.", 400
-            window = db.get_or_404(CollectionWindow, window_id)
+
+            if action == "delete":
+                if window.name in DEFAULT_COLLECTION_NAMES:
+                    return "Default collection windows cannot be removed.", 400
+                db.session.delete(window)
+                db.session.commit()
+                flash("Custom collection window removed.", "success")
+                return redirect(url_for("collection_timetable"))
             try:
                 starts_at = time.fromisoformat(request.form.get("starts_at", ""))
                 ends_at = time.fromisoformat(request.form.get("ends_at", ""))
@@ -1133,6 +1150,7 @@ def register_routes(app):
                 flash("Select two different times.", "danger")
                 return redirect(url_for("collection_timetable"))
             window.starts_at, window.ends_at = starts_at, ends_at
+            db.session.add(window)
             try:
                 db.session.commit()
             except IntegrityError:
@@ -1146,6 +1164,7 @@ def register_routes(app):
             session["collection_timetable_csrf"] = secrets.token_urlsafe(32)
         windows = CollectionWindow.query.order_by(CollectionWindow.starts_at).all()
         return render_template("collection_timetable.html", windows=windows,
+                               default_window_names=DEFAULT_COLLECTION_NAMES,
                                csrf_token=session["collection_timetable_csrf"])
 
     @app.route("/manager/orders/modify")
