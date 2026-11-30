@@ -27,7 +27,8 @@
                             <p class="text-success text-uppercase fw-bold small mb-1">MSU Canteen</p>
                             <h2 class="h4 mb-0">Order #{{ order.order_number }}</h2>
                         </div>
-                        <span class="badge rounded-pill bg-{% if order.status == 'completed' %}primary{% elif order.status == 'cancelled' %}danger{% elif order.status == 'ready' %}success{% else %}warning{% endif %}">{{ order.status|title }}</span>
+                        {% set shown_status = display_order_status(order) %}
+                        <span class="badge rounded-pill bg-{% if shown_status == 'completed' %}primary{% elif shown_status == 'cancelled' %}danger{% elif shown_status == 'ready' %}success{% else %}warning{% endif %}">{{ shown_status|title }}</span>
                     </div>
 
                     <div class="ticket-meta">

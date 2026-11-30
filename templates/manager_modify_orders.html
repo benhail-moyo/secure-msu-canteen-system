@@ -87,8 +87,9 @@
                                     <h5 class="mb-1">Order #{{ order.order_number }}</h5>
                                     <small class="text-muted">{{ order.created_at.strftime('%B %d, %Y at %I:%M %p') }}</small>
                                 </div>
-                                <span class="badge bg-{% if order.status == 'pending' %}warning{% elif order.status == 'ready' %}success{% elif order.status == 'completed' %}info{% else %}danger{% endif %}">
-                                    {{ order.status|upper }}
+                                {% set shown_status = display_order_status(order) %}
+                                <span class="badge bg-{% if shown_status == 'pending' %}warning{% elif shown_status == 'ready' %}success{% elif shown_status == 'completed' %}info{% else %}danger{% endif %}">
+                                    {{ shown_status|upper }}
                                 </span>
                             </div>
                         </div>
@@ -113,7 +114,7 @@
                                 </div>
                                 {% if order.status == 'completed' %}
                                     <div class="col-12">
-                                        <small class="text-muted">If this order was not picked up, change it to Ready for Pickup or Pending.</small>
+                                        <small class="text-muted">If this order was not picked up, change it to Pending. The timetable controls when it is ready for collection.</small>
                                     </div>
                                 {% endif %}
                             </form>

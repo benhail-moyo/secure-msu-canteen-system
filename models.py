@@ -131,6 +131,25 @@ class MenuItem(db.Model):
         }
 
 
+class CollectionWindow(db.Model):
+    __tablename__ = "collection_windows"
+    __table_args__ = (db.UniqueConstraint("weekday", "starts_at", "ends_at"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(60), nullable=False)
+    weekday = db.Column(db.Integer, nullable=False)
+    starts_at = db.Column(db.Time, nullable=False)
+    ends_at = db.Column(db.Time, nullable=False)
+
+
+class CollectionNotice(db.Model):
+    __tablename__ = "collection_notices"
+
+    order_id = db.Column(db.Integer, db.ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True)
+    attempted_at = db.Column(db.DateTime, nullable=False)
+    sent_at = db.Column(db.DateTime)
+
+
 class Order(db.Model):
     __tablename__ = "orders"
 

@@ -1,11 +1,15 @@
 from calendar import month_abbr, month_name
-from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, render_template_string
+from flask import Flask, g, render_template, request, redirect, url_for, flash, session, jsonify, render_template_string
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
 from flask_mail import Mail, Message
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import String, cast, extract, func, inspect, or_, text
-from datetime import datetime, timedelta
+from sqlalchemy.exc import IntegrityError
+from datetime import datetime, time, timedelta
+from threading import Thread
+from time import sleep
 from zoneinfo import ZoneInfo
+from werkzeug.serving import is_running_from_reloader
 import hmac
 import os
 import random
@@ -13,14 +17,16 @@ import secrets
 import string
 
 from config import config
-from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken
+from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken, CollectionWindow
 from tickets import load_private_key, issue_ticket, verify_ticket_payload, expiry_for
+from collection import CLOSED_ORDER_STATES, WEEKDAYS, collection_status, open_until, send_collection_reminders, ticket_problem
 
 mail = Mail()
 
 STALE_LOGIN_2FA_DAYS = 7
 HIGH_VALUE_ORDER_LIMIT = 100
 ORDER_STATUSES = ("pending", "confirmed", "preparing", "ready", "completed", "cancelled")
+MANUAL_ORDER_STATUSES = tuple(status for status in ORDER_STATUSES if status != "ready")
 TICKET_TIMEZONE = ZoneInfo("Africa/Harare")
 COMMON_WEAK_PASSWORDS = {
     "password",
@@ -68,8 +74,20 @@ def create_app(config_name=None):
 
     register_routes(app)
 
+    @app.cli.command("collection-notifications")
+    def collection_notifications():
+        """Run the collection email worker for a deployed web app."""
+        run_collection_notifications(app)
+
     with app.app_context():
+        new_timetable = not inspect(db.engine).has_table(CollectionWindow.__tablename__)
         db.create_all()
+        if new_timetable:
+            db.session.add_all([
+                CollectionWindow(name="Morning", weekday=7, starts_at=time(8), ends_at=time(10)),
+                CollectionWindow(name="Afternoon", weekday=7, starts_at=time(12), ends_at=time(14)),
+                CollectionWindow(name="Dinner", weekday=7, starts_at=time(16, 30), ends_at=time(19)),
+            ])
         sync_database_schema(app)
         for order in Order.query.filter_by(ticket_code=None).all():
             order.ticket_code = secrets.token_hex(8).upper()
@@ -762,20 +780,18 @@ def register_routes(app):
         orders = Order.query.order_by(Order.created_at.desc()).all()
         return render_template("staff_dashboard.html", orders=orders)
 
+    @app.template_global()
+    def display_order_status(order):
+        if "collection_now" not in g:
+            g.collection_now = datetime.now(TICKET_TIMEZONE)
+            g.collection_closes_at = open_until(g.collection_now)
+        return collection_status(order, g.collection_now, g.collection_closes_at)
+
     def ticket_error(order):
-        if not order:
-            return "Invalid ticket code or registration number."
-        if not order.paid_at:
-            return "Ticket has no confirmed payment."
-        if order.collected_at:
-            return "Ticket already collected."
-        if order.status == "cancelled":
-            return "Order was cancelled."
-        if order.status == "completed":
-            return "Order already completed."
-        if not order.created_at or datetime.now(TICKET_TIMEZONE) >= expiry_for(order.created_at, order.ticket_extension_days or 0):
-            return "Ticket expired."
-        return None
+        now = datetime.now(TICKET_TIMEZONE)
+        return ticket_problem(order, now) or (
+            None if open_until(now) else "Collection is closed. Please return during a scheduled collection window."
+        )
 
     @app.route("/staff/serve")
     @login_required
@@ -827,19 +843,26 @@ def register_routes(app):
         data = request.get_json(silent=True) or {}
         code = str(data.get("code", "")).strip().upper()
         reg = str(data.get("registration", "")).strip()
-        # The conditional update prevents a second concurrent approval from collecting twice.
         order = Order.query.filter_by(ticket_code=code).first()
         if order and order.student.student_id.casefold() != reg.casefold():
             order = None
         error = ticket_error(order)
         if error:
             return jsonify(error=error), 400
-        changed = Order.query.filter_by(id=order.id, collected_at=None).update({
+        order_id = order.id
+        # A competing approval or cancellation must not collect the same ticket.
+        changed = Order.query.filter(
+            Order.id == order_id,
+            Order.status.notin_(CLOSED_ORDER_STATES),
+            Order.collected_at.is_(None),
+            Order.paid_at.is_not(None),
+        ).update({
             "collected_at": datetime.utcnow(), "collected_by_id": current_user.id,
             "status": "completed"}, synchronize_session=False)
         if not changed:
             db.session.rollback()
-            return jsonify(error="Ticket already collected."), 400
+            error = ticket_error(db.session.get(Order, order_id))
+            return jsonify(error=error or "Order changed. Verify the ticket again."), 400
         db.session.commit()
         return jsonify(message="Meal collected successfully.")
 
@@ -1084,6 +1107,57 @@ def register_routes(app):
         flash(f"Alert '{alert.title}' {status}!", "success")
         return redirect(url_for("manager_alerts"))
 
+    @app.route("/manager/collection-timetable", methods=["GET", "POST"])
+    @login_required
+    def collection_timetable():
+        if current_user.role != "manager":
+            flash("Access denied. Managers only.", "danger")
+            return redirect_user_by_role(current_user)
+
+        if request.method == "POST":
+            token = session.get("collection_timetable_csrf")
+            if not token or not secrets.compare_digest(token, request.form.get("csrf_token", "")):
+                return "Session expired. Reload the timetable.", 403
+            window_id = request.form.get("window_id", type=int)
+            window = db.get_or_404(CollectionWindow, window_id) if window_id is not None else CollectionWindow()
+            if request.form.get("action") == "delete":
+                if window_id is None:
+                    return "Select a collection window.", 400
+                db.session.delete(window)
+                db.session.commit()
+                flash("Collection window removed.", "success")
+                return redirect(url_for("collection_timetable"))
+
+            name = request.form.get("name", "").strip()
+            weekday = request.form.get("weekday", type=int)
+            try:
+                starts_at = time.fromisoformat(request.form.get("starts_at", ""))
+                ends_at = time.fromisoformat(request.form.get("ends_at", ""))
+                if not 1 <= len(name) <= 60 or weekday not in range(len(WEEKDAYS)) or starts_at == ends_at or any(
+                    value.tzinfo or value.second or value.microsecond for value in (starts_at, ends_at)
+                ):
+                    raise ValueError
+            except ValueError:
+                flash("Enter a name, choose a day, and select two different times.", "danger")
+                return redirect(url_for("collection_timetable"))
+            window.name, window.weekday = name, weekday
+            window.starts_at, window.ends_at = starts_at, ends_at
+            db.session.add(window)
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                flash("That collection window already exists.", "warning")
+            else:
+                flash("Collection window saved.", "success")
+            return redirect(url_for("collection_timetable"))
+
+        if "collection_timetable_csrf" not in session:
+            session["collection_timetable_csrf"] = secrets.token_urlsafe(32)
+        windows = CollectionWindow.query.order_by(CollectionWindow.weekday, CollectionWindow.starts_at).all()
+        return render_template("collection_timetable.html", windows=windows, weekdays=WEEKDAYS,
+                               csrf_token=session["collection_timetable_csrf"])
+
     @app.route("/manager/orders/modify")
     @login_required
     def manager_modify_orders():
@@ -1103,9 +1177,9 @@ def register_routes(app):
                 Order.order_number.ilike(f"%{search_term}%")
             )
             status_filter = ""
-        elif status_filter:
-            orders_query = orders_query.filter_by(status=status_filter)
         orders = orders_query.order_by(Order.created_at.desc()).all()
+        if status_filter:
+            orders = [order for order in orders if display_order_status(order) == status_filter]
 
         available_items = MenuItem.query.filter_by(is_available=True).all()
         session["manager_order_csrf"] = secrets.token_urlsafe(32)
@@ -1120,7 +1194,7 @@ def register_routes(app):
                 and order.created_at and datetime.now(TICKET_TIMEZONE) < expiry_for(order.created_at, 1),
             status_filter=status_filter,
             search_term=search_term,
-            order_statuses=ORDER_STATUSES
+            order_statuses=MANUAL_ORDER_STATUSES
         )
 
     @app.route("/manager/order/<int:order_id>/status", methods=["POST"])
@@ -1133,7 +1207,7 @@ def register_routes(app):
 
         order = Order.query.get_or_404(order_id)
         new_status = request.form.get("status", "").strip()
-        if new_status not in ORDER_STATUSES:
+        if new_status not in MANUAL_ORDER_STATUSES:
             flash("Select a valid order status.", "danger")
             return redirect(url_for("manager_modify_orders", q=order.order_number))
 
@@ -1506,7 +1580,7 @@ def register_routes(app):
         if current_user.role in ["student", "visitor"] and order.student_id != current_user.id:
             return jsonify({"error": "Access denied"}), 403
 
-        return jsonify({"order_number": order.order_number, "status": order.status})
+        return jsonify({"order_number": order.order_number, "status": display_order_status(order)})
 
     @app.route("/order/<int:order_id>/feedback", methods=["GET", "POST"])
     @login_required
@@ -1696,6 +1770,18 @@ def seed_database():
     db.session.commit()
 
 
+def run_collection_notifications(app):
+    while True:
+        try:
+            with app.app_context():
+                send_collection_reminders(app, mail)
+        except Exception:
+            app.logger.exception("Collection notification worker failed")
+        sleep(30)
+
+
 if __name__ == "__main__":
     app = create_app()
+    if is_running_from_reloader():
+        Thread(target=run_collection_notifications, args=(app,), daemon=True).start()
     app.run(debug=True, host="0.0.0.0", port=5000)

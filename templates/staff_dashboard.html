@@ -42,16 +42,17 @@
                             <tr>
                                 <td><strong>{{ order.order_number }}</strong></td>
                                 <td>
-                                    {% if order.status == 'pending' %}
+                                    {% set shown_status = display_order_status(order) %}
+                                    {% if shown_status == 'pending' %}
                                         <span class="badge bg-warning text-dark">Pending</span>
-                                    {% elif order.status == 'preparing' %}
+                                    {% elif shown_status == 'preparing' %}
                                         <span class="badge bg-info">Preparing</span>
-                                    {% elif order.status == 'ready' %}
+                                    {% elif shown_status == 'ready' %}
                                         <span class="badge bg-primary">Ready</span>
-                                    {% elif order.status == 'completed' %}
+                                    {% elif shown_status == 'completed' %}
                                         <span class="badge bg-success">Completed</span>
                                     {% else %}
-                                        <span class="badge bg-secondary">{{ order.status }}</span>
+                                        <span class="badge bg-secondary">{{ shown_status }}</span>
                                     {% endif %}
                                 </td>
                                 <td>${{ "%.2f"|format(order.total_amount) }}</td>
