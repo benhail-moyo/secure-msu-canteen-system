@@ -72,6 +72,32 @@
                             </div>
                         </div>
 
+                        <div class="row align-items-end g-3 mb-1">
+                            <div class="col-sm-4 col-md-3">
+                                <label for="daily_limit_per_user" class="form-label">Daily cap *</label>
+                                <input type="number" class="form-control" id="daily_limit_per_user" name="daily_limit_per_user"
+                                       min="1" max="{{ config['MAX_ORDER_ITEMS'] }}"
+                                       value="{{ request.form.get('daily_limit_per_user', item.daily_limit_per_user if item else config['MAX_ORDER_ITEMS']) }}"
+                                       required>
+                            </div>
+                            <div class="col-sm-8 col-md-9">
+                                <span class="form-label d-block mb-2">Apply cap to</span>
+                                <div class="d-flex flex-wrap gap-3">
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="daily_limit_usd_enabled" name="daily_limit_usd_enabled"
+                                               {% if (request.method == 'POST' and request.form.get('daily_limit_usd_enabled') == 'on') or (request.method != 'POST' and (not item or item.daily_limit_usd_enabled)) %}checked{% endif %}>
+                                        <label class="form-check-label" for="daily_limit_usd_enabled">USD</label>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" id="daily_limit_zig_enabled" name="daily_limit_zig_enabled"
+                                               {% if (request.method == 'POST' and request.form.get('daily_limit_zig_enabled') == 'on') or (request.method != 'POST' and (not item or item.daily_limit_zig_enabled)) %}checked{% endif %}>
+                                        <label class="form-check-label" for="daily_limit_zig_enabled">ZiG</label>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="form-text mb-3">Maximum units of this meal one user may order per day across all orders (1–{{ config['MAX_ORDER_ITEMS'] }}). Each selected currency has its own daily count.</div>
+
                         <div class="mb-3">
                             <label for="image_url" class="form-label">Image URL <span class="text-muted">(optional)</span></label>
                             <input type="text" inputmode="url" class="form-control" id="image_url" name="image_url"
