@@ -137,7 +137,7 @@ class CollectionWindow(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(60), nullable=False)
-    weekday = db.Column(db.Integer, nullable=False)
+    weekday = db.Column(db.Integer, nullable=False, default=7)
     starts_at = db.Column(db.Time, nullable=False)
     ends_at = db.Column(db.Time, nullable=False)
 

@@ -9,7 +9,6 @@ from models import CollectionNotice, CollectionWindow, Order, db
 from tickets import LOCAL_TIMEZONE, expiry_for
 
 
-WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Every day")
 CLOSED_ORDER_STATES = ("completed", "cancelled")
 RETRY_DELAY = timedelta(minutes=5)
 
@@ -17,10 +16,9 @@ RETRY_DELAY = timedelta(minutes=5)
 def open_until(now):
     """Return the closing time of the active collection window in Harare."""
     ends = []
+    days = (now.date(), now.date() - timedelta(days=1))
     for window in CollectionWindow.query.all():
-        for day in (now.date(), now.date() - timedelta(days=1)):
-            if window.weekday not in (day.weekday(), 7):
-                continue
+        for day in days:
             start = datetime.combine(day, window.starts_at, LOCAL_TIMEZONE)
             end_day = day + timedelta(days=1) if window.ends_at < window.starts_at else day
             end = datetime.combine(end_day, window.ends_at, LOCAL_TIMEZONE)

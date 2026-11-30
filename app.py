@@ -19,7 +19,7 @@ import string
 from config import config
 from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken, CollectionWindow
 from tickets import load_private_key, issue_ticket, verify_ticket_payload, expiry_for
-from collection import CLOSED_ORDER_STATES, WEEKDAYS, collection_status, open_until, send_collection_reminders, ticket_problem
+from collection import CLOSED_ORDER_STATES, collection_status, open_until, send_collection_reminders, ticket_problem
 
 mail = Mail()
 
@@ -84,9 +84,9 @@ def create_app(config_name=None):
         db.create_all()
         if new_timetable:
             db.session.add_all([
-                CollectionWindow(name="Morning", weekday=7, starts_at=time(8), ends_at=time(10)),
-                CollectionWindow(name="Afternoon", weekday=7, starts_at=time(12), ends_at=time(14)),
-                CollectionWindow(name="Dinner", weekday=7, starts_at=time(16, 30), ends_at=time(19)),
+                CollectionWindow(name="Morning", starts_at=time(8), ends_at=time(10)),
+                CollectionWindow(name="Afternoon", starts_at=time(12), ends_at=time(14)),
+                CollectionWindow(name="Dinner", starts_at=time(16, 30), ends_at=time(19)),
             ])
         sync_database_schema(app)
         for order in Order.query.filter_by(ticket_code=None).all():
@@ -1129,18 +1129,17 @@ def register_routes(app):
                 return redirect(url_for("collection_timetable"))
 
             name = request.form.get("name", "").strip()
-            weekday = request.form.get("weekday", type=int)
             try:
                 starts_at = time.fromisoformat(request.form.get("starts_at", ""))
                 ends_at = time.fromisoformat(request.form.get("ends_at", ""))
-                if not 1 <= len(name) <= 60 or weekday not in range(len(WEEKDAYS)) or starts_at == ends_at or any(
+                if not 1 <= len(name) <= 60 or starts_at == ends_at or any(
                     value.tzinfo or value.second or value.microsecond for value in (starts_at, ends_at)
                 ):
                     raise ValueError
             except ValueError:
-                flash("Enter a name, choose a day, and select two different times.", "danger")
+                flash("Enter a name and select two different times.", "danger")
                 return redirect(url_for("collection_timetable"))
-            window.name, window.weekday = name, weekday
+            window.name = name
             window.starts_at, window.ends_at = starts_at, ends_at
             db.session.add(window)
             try:
@@ -1154,8 +1153,8 @@ def register_routes(app):
 
         if "collection_timetable_csrf" not in session:
             session["collection_timetable_csrf"] = secrets.token_urlsafe(32)
-        windows = CollectionWindow.query.order_by(CollectionWindow.weekday, CollectionWindow.starts_at).all()
-        return render_template("collection_timetable.html", windows=windows, weekdays=WEEKDAYS,
+        windows = CollectionWindow.query.order_by(CollectionWindow.starts_at).all()
+        return render_template("collection_timetable.html", windows=windows,
                                csrf_token=session["collection_timetable_csrf"])
 
     @app.route("/manager/orders/modify")

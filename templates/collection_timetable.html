@@ -4,7 +4,7 @@
 <div class="container py-4">
     <a href="{{ url_for('manager_dashboard') }}" class="btn btn-outline-secondary mb-3">Back to Dashboard</a>
     <h1 class="h2">Collection Timetable</h1>
-    <p>Eligible tickets are ready during these windows. All times are in Harare local time.</p>
+    <p>Collection windows run every day. All times are in Harare local time.</p>
 
     {% for window in windows + [none] %}
     <form method="post" class="card card-body mb-3">
@@ -14,17 +14,9 @@
         {% endif %}
         <h2 class="h5">{{ window.name if window else 'Add a collection window' }}</h2>
         <div class="row g-3 align-items-end">
-            <label class="col-sm-6 col-lg-3">
+            <label class="col-sm-6 col-lg-4">
                 <span class="form-label d-block">Name</span>
                 <input class="form-control" name="name" value="{{ window.name if window else '' }}" required maxlength="60">
-            </label>
-            <label class="col-sm-6 col-lg-3">
-                <span class="form-label d-block">Repeats</span>
-                <select class="form-select" name="weekday">
-                    {% for day in [7, 0, 1, 2, 3, 4, 5, 6] %}
-                    <option value="{{ day }}"{% if window and window.weekday == day %} selected{% endif %}>{{ weekdays[day] }}</option>
-                    {% endfor %}
-                </select>
             </label>
             <label class="col-6 col-lg-2">
                 <span class="form-label d-block">Opens</span>
