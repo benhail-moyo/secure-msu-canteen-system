@@ -131,12 +131,37 @@ class MenuItem(db.Model):
         }
 
 
+class CollectionWindow(db.Model):
+    __tablename__ = "collection_windows"
+    __table_args__ = (db.UniqueConstraint("weekday", "starts_at", "ends_at"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(60), nullable=False)
+    weekday = db.Column(db.Integer, nullable=False, default=7)
+    starts_at = db.Column(db.Time, nullable=False)
+    ends_at = db.Column(db.Time, nullable=False)
+
+
+class CollectionNotice(db.Model):
+    __tablename__ = "collection_notices"
+
+    order_id = db.Column(db.Integer, db.ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True)
+    attempted_at = db.Column(db.DateTime, nullable=False)
+    sent_at = db.Column(db.DateTime)
+
+
 class Order(db.Model):
     __tablename__ = "orders"
 
     id = db.Column(db.Integer, primary_key=True)
 
     order_number = db.Column(db.String(20), unique=True, nullable=False, index=True)
+    ticket_code = db.Column(db.String(32), unique=True, index=True)
+    ticket_extension_days = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    payment_method = db.Column(db.String(30))
+    paid_at = db.Column(db.DateTime)
+    collected_at = db.Column(db.DateTime)
+    collected_by_id = db.Column(db.Integer, db.ForeignKey("students.id"))
 
     student_id = db.Column(
         db.Integer,
@@ -160,7 +185,7 @@ class Order(db.Model):
 
     estimated_ready_time = db.Column(db.DateTime)
 
-    student = db.relationship("Student", backref="orders")
+    student = db.relationship("Student", foreign_keys=[student_id], backref="orders")
 
     items = db.relationship(
         "OrderItem",
@@ -180,9 +205,7 @@ class Order(db.Model):
             "status": self.status,
             "total_amount": self.total_amount,
             "items": [item.to_dict() for item in self.items],
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "estimated_ready_time": self.estimated_ready_time.isoformat()
-            if self.estimated_ready_time else None
+            "created_at": self.created_at.isoformat() if self.created_at else None
         }
 
 
@@ -223,6 +246,38 @@ class OrderItem(db.Model):
             "subtotal": self.subtotal,
             "special_instructions": self.special_instructions
         }
+
+
+class PasswordResetToken(db.Model):
+    __tablename__ = "password_reset_tokens"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    student_id = db.Column(
+        db.Integer,
+        db.ForeignKey("students.id"),
+        nullable=False
+    )
+
+    token = db.Column(db.String(128), unique=True, nullable=False, index=True)
+
+    otp_code = db.Column(db.String(6), nullable=True)
+
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    expires_at = db.Column(db.DateTime, nullable=False)
+
+    otp_verified = db.Column(db.Boolean, default=False)
+
+    used_at = db.Column(db.DateTime)
+
+    student = db.relationship("Student", backref="password_reset_tokens")
+
+    def is_expired(self):
+        return datetime.utcnow() > self.expires_at
+
+    def __repr__(self):
+        return f"<PasswordResetToken {self.token}>"
 
 
 class Feedback(db.Model):

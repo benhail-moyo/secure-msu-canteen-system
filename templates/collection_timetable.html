@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Collection Timetable - MSU Canteen{% endblock %}
+{% block content %}
+<div class="container py-4">
+    <a href="{{ url_for('manager_dashboard') }}" class="btn btn-outline-secondary mb-3">Back to Dashboard</a>
+    <h1 class="h2">Collection Timetable</h1>
+    <p>Collection windows run every day. All times are in Harare local time.</p>
+
+    {% for window in windows %}
+    <form method="post" class="card card-body mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="window_id" value="{{ window.id }}">
+        <h2 class="h5">{{ window.name }}</h2>
+        <div class="row g-3 align-items-end">
+            <label class="col-6 col-lg-2">
+                <span class="form-label d-block">Opens</span>
+                <input class="form-control" type="time" name="starts_at" value="{{ window.starts_at.strftime('%H:%M') }}" required>
+            </label>
+            <label class="col-6 col-lg-2">
+                <span class="form-label d-block">Closes</span>
+                <input class="form-control" type="time" name="ends_at" value="{{ window.ends_at.strftime('%H:%M') }}" required>
+            </label>
+            <div class="col-lg-auto">
+                <button class="btn btn-primary" type="submit">Save</button>
+                {% if window.name not in default_window_names %}
+                <button class="btn btn-outline-danger" type="submit" name="action" value="delete" formnovalidate>Remove</button>
+                {% endif %}
+            </div>
+        </div>
+    </form>
+    {% endfor %}
+    <form method="post" class="card card-body mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="add">
+        <h2 class="h5">Add a Custom Window</h2>
+        <div class="row g-3 align-items-end">
+            <label class="col-sm-6 col-lg-4">
+                <span class="form-label d-block">Name</span>
+                <input class="form-control" name="name" maxlength="60" required>
+            </label>
+            <label class="col-6 col-lg-2">
+                <span class="form-label d-block">Opens</span>
+                <input class="form-control" type="time" name="starts_at" required>
+            </label>
+            <label class="col-6 col-lg-2">
+                <span class="form-label d-block">Closes</span>
+                <input class="form-control" type="time" name="ends_at" required>
+            </label>
+            <div class="col-lg-auto">
+                <button class="btn btn-primary" type="submit">Add Window</button>
+            </div>
+        </div>
+    </form>
+</div>
+{% endblock %}

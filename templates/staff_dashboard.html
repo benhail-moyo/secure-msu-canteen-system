@@ -9,6 +9,7 @@
             <p class="text-muted mb-0">Welcome back, {{ current_user.email }}</p>
         </div>
         <div class="d-flex gap-2">
+            <a href="{{ url_for('serve_orders') }}" class="btn btn-success"><i class="fas fa-qrcode me-2"></i>Serve Orders</a>
             <a href="{{ url_for('menu') }}" class="btn btn-primary">
                 <i class="fas fa-utensils me-2"></i>View Menu
             </a>
@@ -41,16 +42,17 @@
                             <tr>
                                 <td><strong>{{ order.order_number }}</strong></td>
                                 <td>
-                                    {% if order.status == 'pending' %}
+                                    {% set shown_status = display_order_status(order) %}
+                                    {% if shown_status == 'pending' %}
                                         <span class="badge bg-warning text-dark">Pending</span>
-                                    {% elif order.status == 'preparing' %}
+                                    {% elif shown_status == 'preparing' %}
                                         <span class="badge bg-info">Preparing</span>
-                                    {% elif order.status == 'ready' %}
+                                    {% elif shown_status == 'ready' %}
                                         <span class="badge bg-primary">Ready</span>
-                                    {% elif order.status == 'completed' %}
+                                    {% elif shown_status == 'completed' %}
                                         <span class="badge bg-success">Completed</span>
                                     {% else %}
-                                        <span class="badge bg-secondary">{{ order.status }}</span>
+                                        <span class="badge bg-secondary">{{ shown_status }}</span>
                                     {% endif %}
                                 </td>
                                 <td>${{ "%.2f"|format(order.total_amount) }}</td>
@@ -81,6 +83,7 @@
                 <div class="card-body p-4">
                     <h5 class="fw-bold mb-3">Quick Actions</h5>
                     <div class="d-grid gap-2">
+                        <a href="{{ url_for('serve_orders') }}" class="btn btn-success"><i class="fas fa-qrcode me-2"></i>Serve Orders</a>
                         <a href="{{ url_for('menu') }}" class="btn btn-outline-primary">
                             <i class="fas fa-utensils me-2"></i>Browse Menu
                         </a>

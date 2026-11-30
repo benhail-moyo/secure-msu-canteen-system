@@ -2,40 +2,59 @@
 {% block title %}Menu - MSU Canteen{% endblock %}
 {% block content %}
 <div class="container py-5">
-    <h1 class="mb-4">Our Menu</h1>
-    <div class="row mb-4">
-        <div class="col-md-6">
-            <form action="{{ url_for('menu') }}" method="get" class="d-flex">
-                <input type="text" name="q" class="form-control me-2" placeholder="Search menu..." value="{{ request.args.get('q', '') }}">
-                <button type="submit" class="btn btn-primary"><i class="fas fa-search"></i></button>
-            </form>
-        </div>
-        <div class="col-md-6">
-            <div class="btn-group" role="group">
-                <a href="{{ url_for('menu') }}" class="btn btn-outline-primary {% if not selected_category %}active{% endif %}">All</a>
-                {% for category in categories %}
-                <a href="{{ url_for('menu', category=category.id) }}" class="btn btn-outline-primary {% if selected_category == category.id|string %}active{% endif %}">{{ category.name }}</a>
-                {% endfor %}
-            </div>
-        </div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+        <h1 class="mb-0">Our Menu</h1>
+        {% if session.get('cart') %}
+        <a href="{{ url_for('cart') }}" class="btn btn-outline-primary">
+            <i class="fas fa-shopping-cart me-1" aria-hidden="true"></i>View Cart
+        </a>
+        {% endif %}
     </div>
+    <form action="{{ url_for('menu') }}" method="get" class="menu-search mb-3" role="search">
+        <label class="visually-hidden" for="menu-search">Search menu items</label>
+        <div class="input-group">
+            <span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span>
+            <input id="menu-search" type="search" class="form-control" name="q" value="{{ search_query }}"
+                   placeholder="Search meals by name">
+            <button type="submit" class="btn btn-primary">Search</button>
+        </div>
+    </form>
+    <nav class="menu-category-scroll mb-4" aria-label="Menu categories">
+        <div class="btn-group menu-category-group" role="group" aria-label="Filter meals by category">
+            <a href="{{ url_for('menu', q=search_query or None) }}" class="btn btn-outline-primary {% if not selected_category %}active{% endif %}" {% if not selected_category %}aria-current="page"{% endif %}>All</a>
+            {% for category in categories %}
+            <a href="{{ url_for('menu', category=category.id, q=search_query or None) }}" class="btn btn-outline-primary {% if selected_category == category.id|string %}active{% endif %}" {% if selected_category == category.id|string %}aria-current="page"{% endif %}>{{ category.name }}</a>
+            {% endfor %}
+        </div>
+    </nav>
+    {% set pictured_meals = [
+        'chicken-stew', 'beef-sadza', 'rice-and-stew', 'sadza-and-beans',
+        'sadza-and-vegetables', 'rice-and-chicken', 'maputi', 'fried-chips',
+        'samosa', 'banana', 'tea', 'water', 'bean-stew', 'spaghetti-and-chicken',
+        'pepsi-assorted', 'msu-juice-assorted', 'coleslaw'
+    ] %}
     <div class="row g-4">
         {% for item in items %}
+        {% set meal_slug = item.name|trim|lower|replace(' ', '-') %}
+        {% if meal_slug == 'sadza-and-chicken-stew' %}
+            {% set meal_slug = 'chicken-stew' %}
+        {% endif %}
+        {% set thumbnail = meal_slug if meal_slug in pictured_meals else 'meal-placeholder' %}
+        {% set thumbnail_url = url_for('static', filename='cart-meals/' ~ thumbnail ~ '.webp') %}
         <div class="col-md-6 col-lg-4">
             <div class="card h-100 border-0 shadow menu-item-card">
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-start mb-2">
-                        <h5 class="card-title mb-0">{{ item.name }}</h5>
-                        <div>{% if item.is_vegetarian %}<span class="badge bg-success">V</span>{% endif %}{% if item.is_vegan %}<span class="badge bg-info">VG</span>{% endif %}{% if item.is_gluten_free %}<span class="badge bg-warning text-dark">GF</span>{% endif %}</div>
-                    </div>
-                    <p class="card-text text-muted small">{{ item.description }}</p>
-                    <div class="d-flex justify-content-between align-items-center">
+                <div class="card-body d-flex align-items-start gap-3">
+                    <img class="rounded flex-shrink-0 object-fit-cover" width="112" height="112"
+                         src="{{ item.image_url or thumbnail_url }}" alt=""
+                         {% if item.image_url %}data-menu-image-fallback="{{ thumbnail_url }}"{% endif %}>
+                    <div>
+                        <h5 class="card-title mb-2">{{ item.name }}</h5>
+                        <p class="card-text text-muted small">{{ item.description }}</p>
                         <span class="h5 text-primary mb-0">${{ "%.2f"|format(item.price) }}</span>
-                        <small class="text-muted"><i class="fas fa-clock me-1"></i>{{ item.preparation_time }} mins{% if item.calories %}<span class="ms-2"><i class="fas fa-fire me-1"></i>{{ item.calories }} cal</span>{% endif %}</small>
                     </div>
                 </div>
                 <div class="card-footer bg-white border-0">
-                    <form action="{{ url_for('add_to_cart', item_id=item.id) }}" method="post" class="d-flex gap-2">
+                    <form action="{{ url_for('add_to_cart', item_id=item.id, category=selected_category or None, q=search_query or None) }}" method="post" class="d-flex gap-2">
                         <input type="number" name="quantity" class="form-control" value="1" min="1" max="10" style="width: 70px;">
                         <button type="submit" class="btn btn-primary flex-grow-1"><i class="fas fa-cart-plus me-1"></i> Add</button>
                     </form>
@@ -46,5 +65,257 @@
         <div class="col-12"><div class="alert alert-info"><i class="fas fa-info-circle me-2"></i>No items found. Try a different search or category.</div></div>
         {% endfor %}
     </div>
+
+    <aside id="menu-cart-popover" class="menu-cart-popover" aria-label="Shopping cart"
+           data-update-url-template="{{ url_for('update_cart', item_id=0) }}"
+           data-remove-url-template="{{ url_for('remove_from_cart', item_id=0) }}"
+           data-clear-url="{{ url_for('clear_cart') }}"
+           {% if not cart_summary.items %}hidden{% endif %}>
+        <div class="menu-cart-header">
+            <div class="menu-cart-desktop-heading">
+                <h2 id="menu-cart-title" class="h6 mb-0">Your cart</h2>
+                <small class="text-muted"><span id="menu-cart-count">{{ cart_summary.count }}</span> items</small>
+            </div>
+            <div class="menu-cart-mobile-header">
+                <button type="button" id="menu-cart-toggle" class="menu-cart-mobile-toggle" aria-expanded="false" aria-controls="menu-cart-content">
+                    <span class="menu-cart-mobile-title">Your cart</span>
+                    <span class="menu-cart-mobile-count"><span id="menu-cart-mobile-count">{{ cart_summary.count }}</span> items</span>
+                    <i class="fas fa-chevron-up" aria-hidden="true"></i>
+                </button>
+                <div class="menu-cart-mobile-tools">
+                    <strong id="menu-cart-mobile-total" class="menu-cart-mobile-total">${{ "%.2f"|format(cart_summary.total) }}</strong>
+                    <button type="button" class="btn btn-sm btn-outline-danger menu-cart-clear-mobile" id="menu-cart-clear-mobile">
+                        <i class="fas fa-trash me-1" aria-hidden="true"></i>Clear
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div id="menu-cart-content" class="menu-cart-content">
+            <p id="menu-cart-message" class="small text-danger mb-2" role="status" aria-live="polite" hidden></p>
+            <ul id="menu-cart-items" class="menu-cart-items list-unstyled mb-3" aria-label="Items in cart"></ul>
+            <div class="menu-cart-total">
+                <span>Total</span>
+                <strong id="menu-cart-total">${{ "%.2f"|format(cart_summary.total) }}</strong>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-danger mt-3 menu-cart-clear-desktop" id="menu-cart-clear">
+                <i class="fas fa-trash me-1" aria-hidden="true"></i>Clear cart
+            </button>
+            <a id="menu-cart-checkout" class="btn btn-success w-100 mt-2" href="{{ url_for('checkout') if current_user.is_authenticated else url_for('login', next=url_for('checkout')) }}">
+                <i class="fas fa-credit-card me-2" aria-hidden="true"></i>Proceed to checkout
+            </a>
+        </div>
+    </aside>
 </div>
+{% endblock %}
+{% block extra_js %}
+<script>
+    document.querySelectorAll('img[data-menu-image-fallback]').forEach(function (photo) {
+        function useFallback() {
+            photo.src = photo.dataset.menuImageFallback;
+        }
+
+        if (photo.complete && photo.naturalWidth === 0) {
+            useFallback();
+        } else {
+            photo.addEventListener('error', useFallback, { once: true });
+        }
+    });
+
+    (function () {
+        const cartPanel = document.getElementById('menu-cart-popover');
+        if (!cartPanel) return;
+
+        const cartList = document.getElementById('menu-cart-items');
+        const cartCount = document.getElementById('menu-cart-count');
+        const cartTotal = document.getElementById('menu-cart-total');
+        const mobileCartCount = document.getElementById('menu-cart-mobile-count');
+        const mobileCartTotal = document.getElementById('menu-cart-mobile-total');
+        const cartMessage = document.getElementById('menu-cart-message');
+        const clearButtons = document.querySelectorAll('#menu-cart-clear, #menu-cart-clear-mobile');
+        const toggleButton = document.getElementById('menu-cart-toggle');
+        const smallCartScreen = window.matchMedia('(max-width: 767.98px)');
+        let cartState = {{ cart_summary|tojson }};
+        let cartRequestPending = false;
+        let cartExpanded = false;
+
+        function setCartExpanded(expanded) {
+            cartExpanded = expanded;
+            cartPanel.classList.toggle('is-expanded', expanded);
+            toggleButton.setAttribute('aria-expanded', String(expanded));
+        }
+
+        function formatPrice(value) {
+            return '$' + Number(value).toFixed(2);
+        }
+
+        function cartUrl(template, itemId) {
+            return template.replace(/\/0$/, '/' + itemId);
+        }
+
+        function makeButton(label, text, action, itemId, disabled) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-sm btn-outline-secondary';
+            button.textContent = text;
+            button.setAttribute('aria-label', label);
+            button.dataset.cartAction = action;
+            button.dataset.itemId = String(itemId);
+            button.disabled = Boolean(disabled);
+            return button;
+        }
+
+        function renderCart(state) {
+            cartState = state;
+            cartList.replaceChildren();
+            cartCount.textContent = String(state.count);
+            cartTotal.textContent = formatPrice(state.total);
+            mobileCartCount.textContent = String(state.count);
+            mobileCartTotal.textContent = formatPrice(state.total);
+            cartPanel.hidden = state.items.length === 0;
+            if (!state.items.length) setCartExpanded(false);
+            clearButtons.forEach(function (button) {
+                button.disabled = state.items.length === 0;
+            });
+
+            state.items.forEach(function (item) {
+                const row = document.createElement('li');
+                row.className = 'menu-cart-item';
+
+                const details = document.createElement('div');
+                details.className = 'menu-cart-item-details';
+                const name = document.createElement('span');
+                name.className = 'menu-cart-item-name';
+                name.textContent = item.name;
+                const subtotal = document.createElement('strong');
+                subtotal.className = 'menu-cart-item-subtotal';
+                subtotal.textContent = formatPrice(item.subtotal);
+                details.append(name, subtotal);
+
+                const controls = document.createElement('div');
+                controls.className = 'menu-cart-item-controls';
+                controls.append(
+                    makeButton('Remove one ' + item.name, '−', 'decrease', item.id, false)
+                );
+                const quantity = document.createElement('span');
+                quantity.className = 'menu-cart-quantity';
+                quantity.textContent = String(item.quantity);
+                quantity.setAttribute('aria-label', 'Quantity');
+                controls.append(quantity);
+                controls.append(
+                    makeButton('Add one ' + item.name, '+', 'increase', item.id, item.quantity >= 10),
+                    makeButton('Remove ' + item.name, '×', 'remove', item.id, false)
+                );
+
+                row.append(details, controls);
+                cartList.appendChild(row);
+            });
+            setCartControlsDisabled(cartRequestPending);
+        }
+
+        function setCartControlsDisabled(disabled) {
+            document.querySelectorAll('form[action*="/cart/add/"] button[type="submit"]').forEach(function (button) {
+                button.disabled = disabled;
+            });
+            clearButtons.forEach(function (button) {
+                button.disabled = disabled || cartState.items.length === 0;
+            });
+            cartList.querySelectorAll('[data-cart-action]').forEach(function (button) {
+                const item = cartState.items.find(function (entry) {
+                    return String(entry.id) === button.dataset.itemId;
+                });
+                button.disabled = disabled || (
+                    button.dataset.cartAction === 'increase' && item && item.quantity >= 10
+                );
+            });
+        }
+
+        async function sendCartRequest(url, values) {
+            if (cartRequestPending) return;
+            cartRequestPending = true;
+            setCartControlsDisabled(true);
+            cartMessage.hidden = true;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new URLSearchParams(values || {})
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Unable to update your cart.');
+                renderCart(result);
+            } finally {
+                cartRequestPending = false;
+                setCartControlsDisabled(false);
+            }
+        }
+
+        document.querySelectorAll('form[action*="/cart/add/"]').forEach(function (form) {
+            form.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                if (cartRequestPending) return;
+                try {
+                    await sendCartRequest(form.action, new URLSearchParams(new FormData(form)));
+                } catch (error) {
+                    cartMessage.textContent = error.message || 'Unable to update your cart.';
+                    cartMessage.hidden = false;
+                }
+            });
+        });
+
+        cartList.addEventListener('click', async function (event) {
+            const button = event.target.closest('[data-cart-action]');
+            if (!button || cartRequestPending) return;
+            const itemId = button.dataset.itemId;
+            const item = cartState.items.find(function (entry) {
+                return String(entry.id) === itemId;
+            });
+            if (!item) return;
+
+            try {
+                if (button.dataset.cartAction === 'remove') {
+                    await sendCartRequest(cartUrl(cartPanel.dataset.removeUrlTemplate, itemId));
+                    return;
+                }
+                const quantity = button.dataset.cartAction === 'increase'
+                    ? item.quantity + 1
+                    : item.quantity - 1;
+                await sendCartRequest(
+                    cartUrl(cartPanel.dataset.updateUrlTemplate, itemId),
+                    { quantity: String(quantity) }
+                );
+            } catch (error) {
+                cartMessage.textContent = error.message || 'Unable to update your cart.';
+                cartMessage.hidden = false;
+            }
+        });
+
+        clearButtons.forEach(function (button) {
+            button.addEventListener('click', async function () {
+                if (cartRequestPending) return;
+                try {
+                    await sendCartRequest(cartPanel.dataset.clearUrl);
+                } catch (error) {
+                    cartMessage.textContent = error.message || 'Unable to clear your cart.';
+                    cartMessage.hidden = false;
+                }
+            });
+        });
+
+        toggleButton.addEventListener('click', function () {
+            if (smallCartScreen.matches) setCartExpanded(!cartExpanded);
+        });
+        smallCartScreen.addEventListener('change', function (event) {
+            setCartExpanded(!event.matches);
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && smallCartScreen.matches && cartExpanded) {
+                setCartExpanded(false);
+                toggleButton.focus();
+            }
+        });
+
+        setCartExpanded(!smallCartScreen.matches);
+        renderCart(cartState);
+    })();
+</script>
 {% endblock %}
