@@ -86,7 +86,7 @@ class MenuItem(db.Model):
 
     description = db.Column(db.Text)
 
-    price = db.Column(db.Float, nullable=False)
+    price = db.Column(db.Numeric(10, 2), nullable=False)
 
     category_id = db.Column(
         db.Integer,
@@ -172,7 +172,7 @@ class Order(db.Model):
 
     status = db.Column(db.String(20), default="pending", index=True)
 
-    total_amount = db.Column(db.Float, nullable=False)
+    total_amount = db.Column(db.Numeric(12, 2), nullable=False)
 
     notes = db.Column(db.Text)
 
@@ -230,9 +230,9 @@ class OrderItem(db.Model):
 
     quantity = db.Column(db.Integer, nullable=False, default=1)
 
-    unit_price = db.Column(db.Float, nullable=False)
+    unit_price = db.Column(db.Numeric(10, 2), nullable=False)
 
-    subtotal = db.Column(db.Float, nullable=False)
+    subtotal = db.Column(db.Numeric(12, 2), nullable=False)
 
     special_instructions = db.Column(db.Text)
 

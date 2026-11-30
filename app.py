@@ -1,9 +1,11 @@
 from calendar import month_abbr, month_name
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, render_template_string
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
 from flask_mail import Mail, Message
 from werkzeug.security import generate_password_hash, check_password_hash
-from sqlalchemy import String, cast, extract, func, inspect, or_, text
+from sqlalchemy import Float, MetaData, String, cast, extract, func, inspect, or_, text
+from sqlalchemy.schema import CreateIndex, CreateTable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import hmac
@@ -19,7 +21,14 @@ from tickets import load_private_key, issue_ticket, verify_ticket_payload, expir
 mail = Mail()
 
 STALE_LOGIN_2FA_DAYS = 7
-HIGH_VALUE_ORDER_LIMIT = 100
+HIGH_VALUE_ORDER_LIMIT = Decimal("100.00")
+MONEY_QUANTUM = Decimal("0.01")
+ZERO_MONEY = Decimal("0.00")
+MONEY_COLUMNS = {
+    "menu_items": ("price",),
+    "orders": ("total_amount",),
+    "order_items": ("unit_price", "subtotal"),
+}
 ORDER_CURRENCIES = ("USD", "ZWG")
 ORDER_STATUSES = ("pending", "confirmed", "preparing", "ready", "completed", "cancelled")
 TICKET_TIMEZONE = ZoneInfo("Africa/Harare")
@@ -33,6 +42,26 @@ COMMON_WEAK_PASSWORDS = {
     "letmein",
     "welcome",
 }
+
+
+def parse_menu_price(raw_price, item_name):
+    """Parse a menu price without accepting more precision than the database stores."""
+    try:
+        price = Decimal(raw_price)
+        if not price.is_finite():
+            raise ValueError("Invalid price.")
+        rounded_price = price.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("Invalid price.") from exc
+
+    maximum = Decimal("0.30") if item_name.casefold() == "water" else Decimal("1.50")
+    if price != rounded_price or not ZERO_MONEY < price <= maximum:
+        raise ValueError("Invalid price.")
+    return rounded_price
+
+
+def calculate_subtotal(unit_price, quantity):
+    return (unit_price * quantity).quantize(MONEY_QUANTUM)
 
 
 def create_app(config_name=None):
@@ -119,6 +148,109 @@ def sync_database_schema(app):
                 add_column_to_table(table.name, column)
     except Exception as e:
         app.logger.warning(f"Could not sync database schema: {e}")
+        return
+
+    migrate_legacy_sqlite_money_columns(app)
+
+
+def migrate_legacy_sqlite_money_columns(app):
+    """Rebuild legacy SQLite money columns as NUMERIC while preserving table data."""
+    inspector = inspect(db.engine)
+    existing_tables = set(inspector.get_table_names())
+    tables_to_migrate = []
+
+    for table_name, money_column_names in MONEY_COLUMNS.items():
+        if table_name not in existing_tables:
+            continue
+        columns = {column["name"]: column["type"] for column in inspector.get_columns(table_name)}
+        if any(isinstance(columns.get(name), Float) for name in money_column_names):
+            tables_to_migrate.append(table_name)
+
+    if not tables_to_migrate:
+        return
+    if db.engine.dialect.name != "sqlite":
+        raise RuntimeError(
+            "Legacy floating-point money columns require a database migration "
+            f"for {db.engine.dialect.name}."
+        )
+
+    dialect = db.engine.dialect
+    preparer = dialect.identifier_preparer
+    connection = db.engine.raw_connection()
+    cursor = connection.cursor()
+    foreign_keys_enabled = cursor.execute("PRAGMA foreign_keys").fetchone()[0]
+
+    try:
+        cursor.execute("PRAGMA foreign_keys = OFF")
+        cursor.execute("BEGIN IMMEDIATE")
+
+        for table_name in tables_to_migrate:
+            source_table = db.metadata.tables[table_name]
+            temporary_name = f"_decimal_migration_{table_name}"
+            migration_metadata = MetaData()
+            for table in db.metadata.tables.values():
+                table.to_metadata(migration_metadata)
+            temporary_table = source_table.to_metadata(
+                migration_metadata,
+                name=temporary_name
+            )
+            cursor.execute(str(CreateTable(temporary_table).compile(dialect=dialect)))
+
+            column_names = [column.name for column in source_table.columns]
+            quoted_columns = ", ".join(preparer.quote(name) for name in column_names)
+            source_name = preparer.quote(table_name)
+            temporary_table_name = preparer.quote(temporary_name)
+            select_cursor = connection.cursor()
+            select_cursor.execute(f"SELECT {quoted_columns} FROM {source_name}")
+            placeholders = ", ".join("?" for _ in column_names)
+            insert_sql = (
+                f"INSERT INTO {temporary_table_name} ({quoted_columns}) "
+                f"VALUES ({placeholders})"
+            )
+            money_indexes = {
+                column_names.index(name)
+                for name in MONEY_COLUMNS[table_name]
+                if name in column_names
+            }
+
+            while rows := select_cursor.fetchmany(500):
+                converted_rows = []
+                for row in rows:
+                    values = list(row)
+                    for index in money_indexes:
+                        if values[index] is not None:
+                            amount = Decimal(str(values[index])).quantize(
+                                MONEY_QUANTUM,
+                                rounding=ROUND_HALF_UP
+                            )
+                            values[index] = format(amount, "f")
+                    converted_rows.append(values)
+                cursor.executemany(insert_sql, converted_rows)
+            select_cursor.close()
+
+            cursor.execute(f"DROP TABLE {source_name}")
+            cursor.execute(
+                f"ALTER TABLE {temporary_table_name} "
+                f"RENAME TO {source_name}"
+            )
+            for index in source_table.indexes:
+                cursor.execute(str(CreateIndex(index).compile(dialect=dialect)))
+
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        try:
+            cursor.execute(f"PRAGMA foreign_keys = {int(foreign_keys_enabled)}")
+        finally:
+            cursor.close()
+            connection.close()
+
+    app.logger.info(
+        "Migrated legacy floating-point money columns to decimal storage in: %s",
+        ", ".join(tables_to_migrate)
+    )
 
 
 def add_column_to_table(table_name, column):
@@ -303,7 +435,7 @@ def register_routes(app):
             raise ValueError("Cart changed or contains unavailable items")
         ensure_daily_meal_limit(student, cart_data, currency)
         order_number = generate_order_number()
-        total = 0
+        total = ZERO_MONEY
 
         order = Order(
             order_number=order_number,
@@ -312,7 +444,7 @@ def register_routes(app):
             currency=currency,
             paid_at=datetime.utcnow(),
             student_id=student.id,
-            total_amount=0,
+            total_amount=ZERO_MONEY,
             notes=None
         )
         db.session.add(order)
@@ -321,7 +453,7 @@ def register_routes(app):
         for item_id, quantity in cart_data.items():
             item = MenuItem.query.get(int(item_id))
             if item and item.is_available and isinstance(quantity, int) and 1 <= quantity <= 10:
-                subtotal = item.price * quantity
+                subtotal = calculate_subtotal(item.price, quantity)
                 total += subtotal
                 db.session.add(OrderItem(
                     order_id=order.id,
@@ -807,7 +939,10 @@ def register_routes(app):
         completed_orders = Order.query.filter_by(status="completed").count()
 
         orders = Order.query.all()
-        total_sales = sum(order.total_amount for order in orders)
+        total_sales = sum(
+            (order.total_amount for order in orders),
+            start=ZERO_MONEY
+        )
 
         return render_template(
             "manager_dashboard.html",
@@ -976,9 +1111,7 @@ def register_routes(app):
                 return render_template("manager_meal_form.html", categories=categories)
 
             try:
-                price = float(price)
-                if not 0 < price <= (0.30 if name.casefold() == "water" else 1.50):
-                    raise ValueError("Price must be positive")
+                price = parse_menu_price(price, name)
             except ValueError:
                 flash("Price must be between $0.01 and $1.50 ($0.30 maximum for water).", "danger")
                 categories = Category.query.filter_by(is_active=True).all()
@@ -1056,9 +1189,7 @@ def register_routes(app):
             price = request.form.get("price", "")
             if price:
                 try:
-                    price = float(price)
-                    if not 0 < price <= (0.30 if item.name.casefold() == "water" else 1.50):
-                        raise ValueError("Price must be positive")
+                    price = parse_menu_price(price, item.name)
                     item.price = price
                 except ValueError:
                     flash("Price must be between $0.01 and $1.50 ($0.30 maximum for water).", "danger")
@@ -1089,7 +1220,7 @@ def register_routes(app):
             item.is_vegan = request.form.get("is_vegan") == "on"
             item.is_gluten_free = request.form.get("is_gluten_free") == "on"
             item.is_available = request.form.get("is_available") == "on"
-            if item.name.casefold() == "water" and item.price > 0.30:
+            if item.name.casefold() == "water" and item.price > Decimal("0.30"):
                 flash("Water cannot cost more than $0.30.", "danger")
                 categories = Category.query.filter_by(is_active=True).all()
                 return render_template("manager_meal_form.html", item=item, categories=categories)
@@ -1300,9 +1431,12 @@ def register_routes(app):
             order_item.menu_item_id = new_item.id
             order_item.quantity = quantity
             order_item.unit_price = new_item.price
-            order_item.subtotal = round(new_item.price * quantity, 2)
+            order_item.subtotal = calculate_subtotal(new_item.price, quantity)
 
-        order.total_amount = round(sum(item.subtotal for item in order.items), 2)
+        order.total_amount = sum(
+            (item.subtotal for item in order.items),
+            start=ZERO_MONEY
+        )
         db.session.commit()
         flash("Order meals and quantities updated.", "success")
         return redirect(url_for("manager_modify_orders", q=order.order_number))
@@ -1370,7 +1504,7 @@ def register_routes(app):
     def build_cart_summary():
         cart_data = session.get("cart", {})
         items = []
-        total = 0
+        total = ZERO_MONEY
         count = 0
 
         for item_id, quantity in cart_data.items():
@@ -1382,7 +1516,7 @@ def register_routes(app):
                 continue
             item = db.session.get(MenuItem, item_id)
             if item and item.is_available:
-                subtotal = round(item.price * quantity, 2)
+                subtotal = calculate_subtotal(item.price, quantity)
                 items.append({
                     "id": item.id,
                     "name": item.name,
@@ -1393,7 +1527,7 @@ def register_routes(app):
                 total += subtotal
                 count += quantity
 
-        return {"items": items, "total": round(total, 2), "count": count}
+        return {"items": items, "total": total.quantize(MONEY_QUANTUM), "count": count}
 
     def cart_json_response(message=None, status=200):
         response = build_cart_summary()
@@ -1408,12 +1542,12 @@ def register_routes(app):
     def cart():
         cart_data = session.get("cart", {})
         cart_items = []
-        total = 0
+        total = ZERO_MONEY
 
         for item_id, quantity in cart_data.items():
             item = MenuItem.query.get(int(item_id))
             if item and item.is_available:
-                subtotal = item.price * quantity
+                subtotal = calculate_subtotal(item.price, quantity)
                 cart_items.append({"item": item, "quantity": quantity, "subtotal": subtotal})
                 total += subtotal
 
@@ -1506,13 +1640,13 @@ def register_routes(app):
             flash("Your cart is empty.", "warning")
             return redirect(url_for("menu"))
 
-        total = 0
+        total = ZERO_MONEY
         order_items = []
 
         for item_id, quantity in cart_data.items():
             item = MenuItem.query.get(int(item_id))
             if item and item.is_available and isinstance(quantity, int) and 1 <= quantity <= 10:
-                subtotal = item.price * quantity
+                subtotal = calculate_subtotal(item.price, quantity)
                 order_items.append({"item": item, "quantity": quantity, "subtotal": subtotal})
                 total += subtotal
 
@@ -1611,8 +1745,10 @@ def register_routes(app):
                 matches.append(extract("month", Order.created_at) == month)
             amount_token = token.replace("$", "").replace(",", "")
             try:
-                matches.append(Order.total_amount == float(amount_token))
-            except ValueError:
+                amount = Decimal(amount_token)
+                if amount.is_finite():
+                    matches.append(Order.total_amount == amount)
+            except InvalidOperation:
                 pass
             orders_query = orders_query.filter(or_(*matches))
 
@@ -1783,19 +1919,19 @@ def seed_database():
         db.session.flush()
 
     menu = {
-        "Chicken Stew": (1.50, "Chicken stew served with sadza", "Main Meals"),
-        "Beef Sadza": (1.50, "Sadza with beef stew and vegetables", "Main Meals"),
-        "Rice and Stew": (1.20, "Rice with vegetable stew", "Main Meals"),
-        "Sadza and Beans": (0.80, "Sadza with sugar beans and vegetables", "Main Meals"),
-        "Sadza and Vegetables": (0.70, "Sadza with seasonal greens", "Vegetarian"),
-        "Rice and Chicken": (1.50, "Rice with chicken stew", "Main Meals"),
-        "Maputi": (0.40, "Roasted maize snack", "Snacks"),
-        "Fried Chips": (0.80, "Freshly fried potato chips", "Snacks"),
-        "Samosa": (0.50, "Vegetable samosa", "Snacks"),
-        "Banana": (0.30, "Fresh banana", "Snacks"),
-        "Tea": (0.30, "Hot tea", "Beverages"),
-        "Water": (0.30, "Bottled water 500ml", "Beverages"),
-        "Bean Stew": (1.00, "Sugar beans served with rice", "Vegetarian"),
+        "Chicken Stew": (Decimal("1.50"), "Chicken stew served with sadza", "Main Meals"),
+        "Beef Sadza": (Decimal("1.50"), "Sadza with beef stew and vegetables", "Main Meals"),
+        "Rice and Stew": (Decimal("1.20"), "Rice with vegetable stew", "Main Meals"),
+        "Sadza and Beans": (Decimal("0.80"), "Sadza with sugar beans and vegetables", "Main Meals"),
+        "Sadza and Vegetables": (Decimal("0.70"), "Sadza with seasonal greens", "Vegetarian"),
+        "Rice and Chicken": (Decimal("1.50"), "Rice with chicken stew", "Main Meals"),
+        "Maputi": (Decimal("0.40"), "Roasted maize snack", "Snacks"),
+        "Fried Chips": (Decimal("0.80"), "Freshly fried potato chips", "Snacks"),
+        "Samosa": (Decimal("0.50"), "Vegetable samosa", "Snacks"),
+        "Banana": (Decimal("0.30"), "Fresh banana", "Snacks"),
+        "Tea": (Decimal("0.30"), "Hot tea", "Beverages"),
+        "Water": (Decimal("0.30"), "Bottled water 500ml", "Beverages"),
+        "Bean Stew": (Decimal("1.00"), "Sugar beans served with rice", "Vegetarian"),
     }
     category_ids = {category.name: category.id for category in Category.query.all()}
     retired_items = {"Fish and Chips", "Pasta Carbonara", "Hamburger", "Chicken Wrap",
@@ -1804,7 +1940,9 @@ def seed_database():
     for item in MenuItem.query.all():
         if item.name in menu:
             price, description, category = menu[item.name]
-            if item.price > 1.50 or (item.name == "Water" and item.price != 0.30):
+            if item.price > Decimal("1.50") or (
+                item.name == "Water" and item.price != Decimal("0.30")
+            ):
                 item.price = price
             item.description = description
             item.category_id = category_ids[category]
@@ -1813,7 +1951,7 @@ def seed_database():
                 item.is_available = False
             else:
                 db.session.delete(item)
-        elif item.price > 1.50:
+        elif item.price > Decimal("1.50"):
             item.is_available = False
     for name, (price, description, category) in menu.items():
         if not MenuItem.query.filter_by(name=name).first():
