@@ -1,7 +1,31 @@
-.env/
-__pycache__/
-instance/ticket_private_key.pem
-instance/canteen.db
-canteen.db
+# Local environment and credentials
 .env
-pycache
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python environments, installed dependencies, and caches
+.venv/
+venv/
+/Lib/site-packages/
+__pycache__/
+pycache/
+*.py[cod]
+.pytest_cache/
+
+# Local canteen data and runtime files
+/instance/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# Editor and diagram temporary files
+~$*
+*.drawio.bkp
