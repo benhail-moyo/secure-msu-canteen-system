@@ -239,6 +239,30 @@ def register_routes(app):
         db.session.commit()
         login_user(student)
 
+    def ensure_daily_meal_limit(student, cart_data):
+        limit = app.config["MAX_ORDER_ITEMS"]
+        now = datetime.now(TICKET_TIMEZONE)
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + timedelta(days=1)
+        start_utc = day_start.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        end_utc = day_end.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        ordered_today = db.session.query(
+            func.coalesce(func.sum(OrderItem.quantity), 0)
+        ).join(Order, Order.id == OrderItem.order_id).filter(
+            Order.student_id == student.id,
+            Order.paid_at.isnot(None),
+            Order.created_at >= start_utc,
+            Order.created_at < end_utc
+        ).scalar()
+        cart_quantity = sum(cart_data.values())
+
+        if ordered_today + cart_quantity > limit:
+            raise ValueError(
+                f"Daily meal limit of {limit} exceeded. You have ordered "
+                f"{ordered_today} meals today and this cart contains "
+                f"{cart_quantity}."
+            )
+
     def create_order_from_cart(student, payment_method=None):
         cart_data = session.get("cart", {})
         if not cart_data or any(
@@ -247,6 +271,7 @@ def register_routes(app):
             for item_id, quantity in cart_data.items()
         ):
             raise ValueError("Cart changed or contains unavailable items")
+        ensure_daily_meal_limit(student, cart_data)
         order_number = generate_order_number()
         total = 0
 
@@ -457,8 +482,8 @@ def register_routes(app):
                             return redirect(url_for("checkout"))
                         try:
                             order = create_order_from_cart(student, payment_method=payment_method)
-                        except ValueError:
-                            flash("Cart items changed. Please check out again.", "danger")
+                        except ValueError as exc:
+                            flash(str(exc), "danger")
                             return redirect(url_for("checkout"))
                         success_message = f"Order placed successfully! Order number: {order.order_number}"
                         redirect_response = redirect(url_for("order_confirmation", order_id=order.id))
@@ -1418,6 +1443,11 @@ def register_routes(app):
             if payment_method not in ("ecocash", "gold_card", "bank_account") or not (4 <= len(payment_reference) <= 50):
                 flash("Choose a payment option and enter a demo account or phone identifier (4–50 characters).", "danger")
                 return redirect(url_for("checkout"))
+            try:
+                ensure_daily_meal_limit(current_user, cart_data)
+            except ValueError as exc:
+                flash(str(exc), "danger")
+                return redirect(url_for("checkout"))
             if total > HIGH_VALUE_ORDER_LIMIT:
                 if not start_2fa(
                     current_user,
@@ -1431,7 +1461,11 @@ def register_routes(app):
                 flash("Please verify this order with the code sent to your email.", "warning")
                 return redirect(url_for("verify_2fa"))
 
-            order = create_order_from_cart(current_user, payment_method=payment_method)
+            try:
+                order = create_order_from_cart(current_user, payment_method=payment_method)
+            except ValueError as exc:
+                flash(str(exc), "danger")
+                return redirect(url_for("checkout"))
             session.pop("checkout_csrf", None)
             flash(f"Demo payment successful! Order number: {order.order_number}", "success")
             return redirect(url_for("order_confirmation", order_id=order.id))
