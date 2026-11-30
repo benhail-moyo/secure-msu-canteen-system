@@ -1,9 +1,11 @@
 from calendar import month_abbr, month_name
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import Flask, g, render_template, request, redirect, url_for, flash, session, jsonify, render_template_string
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
 from flask_mail import Mail, Message
 from werkzeug.security import generate_password_hash, check_password_hash
-from sqlalchemy import String, cast, extract, func, inspect, or_, text
+from sqlalchemy import Float, MetaData, String, cast, extract, func, inspect, or_, text
+from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, time, timedelta
 from threading import Thread
@@ -24,7 +26,15 @@ from collection import CLOSED_ORDER_STATES, collection_status, open_until, send_
 mail = Mail()
 
 STALE_LOGIN_2FA_DAYS = 7
-HIGH_VALUE_ORDER_LIMIT = 100
+HIGH_VALUE_ORDER_LIMIT = Decimal("100.00")
+MONEY_QUANTUM = Decimal("0.01")
+ZERO_MONEY = Decimal("0.00")
+MONEY_COLUMNS = {
+    "menu_items": ("price",),
+    "orders": ("total_amount",),
+    "order_items": ("unit_price", "subtotal"),
+}
+ORDER_CURRENCIES = ("USD", "ZWG")
 ORDER_STATUSES = ("pending", "confirmed", "preparing", "ready", "completed", "cancelled")
 MANUAL_ORDER_STATUSES = tuple(status for status in ORDER_STATUSES if status != "ready")
 DEFAULT_COLLECTION_NAMES = ("Morning", "Afternoon", "Dinner")
@@ -39,6 +49,26 @@ COMMON_WEAK_PASSWORDS = {
     "letmein",
     "welcome",
 }
+
+
+def parse_menu_price(raw_price, item_name):
+    """Parse a menu price without accepting more precision than the database stores."""
+    try:
+        price = Decimal(raw_price)
+        if not price.is_finite():
+            raise ValueError("Invalid price.")
+        rounded_price = price.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("Invalid price.") from exc
+
+    maximum = Decimal("0.30") if item_name.casefold() == "water" else Decimal("1.50")
+    if price != rounded_price or not ZERO_MONEY < price <= maximum:
+        raise ValueError("Invalid price.")
+    return rounded_price
+
+
+def calculate_subtotal(unit_price, quantity):
+    return (unit_price * quantity).quantize(MONEY_QUANTUM)
 
 
 def create_app(config_name=None):
@@ -137,6 +167,109 @@ def sync_database_schema(app):
                 add_column_to_table(table.name, column)
     except Exception as e:
         app.logger.warning(f"Could not sync database schema: {e}")
+        return
+
+    migrate_legacy_sqlite_money_columns(app)
+
+
+def migrate_legacy_sqlite_money_columns(app):
+    """Rebuild legacy SQLite money columns as NUMERIC while preserving table data."""
+    inspector = inspect(db.engine)
+    existing_tables = set(inspector.get_table_names())
+    tables_to_migrate = []
+
+    for table_name, money_column_names in MONEY_COLUMNS.items():
+        if table_name not in existing_tables:
+            continue
+        columns = {column["name"]: column["type"] for column in inspector.get_columns(table_name)}
+        if any(isinstance(columns.get(name), Float) for name in money_column_names):
+            tables_to_migrate.append(table_name)
+
+    if not tables_to_migrate:
+        return
+    if db.engine.dialect.name != "sqlite":
+        raise RuntimeError(
+            "Legacy floating-point money columns require a database migration "
+            f"for {db.engine.dialect.name}."
+        )
+
+    dialect = db.engine.dialect
+    preparer = dialect.identifier_preparer
+    connection = db.engine.raw_connection()
+    cursor = connection.cursor()
+    foreign_keys_enabled = cursor.execute("PRAGMA foreign_keys").fetchone()[0]
+
+    try:
+        cursor.execute("PRAGMA foreign_keys = OFF")
+        cursor.execute("BEGIN IMMEDIATE")
+
+        for table_name in tables_to_migrate:
+            source_table = db.metadata.tables[table_name]
+            temporary_name = f"_decimal_migration_{table_name}"
+            migration_metadata = MetaData()
+            for table in db.metadata.tables.values():
+                table.to_metadata(migration_metadata)
+            temporary_table = source_table.to_metadata(
+                migration_metadata,
+                name=temporary_name
+            )
+            cursor.execute(str(CreateTable(temporary_table).compile(dialect=dialect)))
+
+            column_names = [column.name for column in source_table.columns]
+            quoted_columns = ", ".join(preparer.quote(name) for name in column_names)
+            source_name = preparer.quote(table_name)
+            temporary_table_name = preparer.quote(temporary_name)
+            select_cursor = connection.cursor()
+            select_cursor.execute(f"SELECT {quoted_columns} FROM {source_name}")
+            placeholders = ", ".join("?" for _ in column_names)
+            insert_sql = (
+                f"INSERT INTO {temporary_table_name} ({quoted_columns}) "
+                f"VALUES ({placeholders})"
+            )
+            money_indexes = {
+                column_names.index(name)
+                for name in MONEY_COLUMNS[table_name]
+                if name in column_names
+            }
+
+            while rows := select_cursor.fetchmany(500):
+                converted_rows = []
+                for row in rows:
+                    values = list(row)
+                    for index in money_indexes:
+                        if values[index] is not None:
+                            amount = Decimal(str(values[index])).quantize(
+                                MONEY_QUANTUM,
+                                rounding=ROUND_HALF_UP
+                            )
+                            values[index] = format(amount, "f")
+                    converted_rows.append(values)
+                cursor.executemany(insert_sql, converted_rows)
+            select_cursor.close()
+
+            cursor.execute(f"DROP TABLE {source_name}")
+            cursor.execute(
+                f"ALTER TABLE {temporary_table_name} "
+                f"RENAME TO {source_name}"
+            )
+            for index in source_table.indexes:
+                cursor.execute(str(CreateIndex(index).compile(dialect=dialect)))
+
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        try:
+            cursor.execute(f"PRAGMA foreign_keys = {int(foreign_keys_enabled)}")
+        finally:
+            cursor.close()
+            connection.close()
+
+    app.logger.info(
+        "Migrated legacy floating-point money columns to decimal storage in: %s",
+        ", ".join(tables_to_migrate)
+    )
 
 
 def add_column_to_table(table_name, column):
@@ -258,7 +391,60 @@ def register_routes(app):
         db.session.commit()
         login_user(student)
 
-    def create_order_from_cart(student, payment_method=None):
+    def ensure_daily_meal_limit(student, cart_data, currency="USD"):
+        if currency not in ORDER_CURRENCIES:
+            raise ValueError("Unsupported order currency")
+
+        limit = app.config["MAX_ORDER_ITEMS"]
+        now = datetime.now(TICKET_TIMEZONE)
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + timedelta(days=1)
+        start_utc = day_start.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        end_utc = day_end.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        ordered_by_currency_and_meal = {
+            (currency_code, meal_id): quantity
+            for currency_code, meal_id, quantity in db.session.query(
+                Order.currency,
+                OrderItem.menu_item_id,
+                func.coalesce(func.sum(OrderItem.quantity), 0)
+            ).join(Order, Order.id == OrderItem.order_id).filter(
+                Order.student_id == student.id,
+                Order.paid_at.isnot(None),
+                Order.created_at >= start_utc,
+                Order.created_at < end_utc
+            ).group_by(Order.currency, OrderItem.menu_item_id).all()
+        }
+        ordered_today = sum(ordered_by_currency_and_meal.values())
+        cart_quantity = sum(cart_data.values())
+
+        if ordered_today + cart_quantity > limit:
+            raise ValueError(
+                f"Daily meal limit of {limit} exceeded. You have ordered "
+                f"{ordered_today} meals today and this cart contains "
+                f"{cart_quantity}."
+            )
+
+        for item_id, quantity in cart_data.items():
+            item = db.session.get(MenuItem, int(item_id))
+            if not item:
+                raise ValueError("Cart changed or contains unavailable items")
+            currency_limit_enabled = (
+                item.daily_limit_usd_enabled if currency == "USD"
+                else item.daily_limit_zig_enabled
+            )
+            if not currency_limit_enabled:
+                continue
+            ordered_quantity = ordered_by_currency_and_meal.get((currency, item.id), 0)
+            if ordered_quantity + quantity > item.daily_limit_per_user:
+                currency_name = "ZiG" if currency == "ZWG" else "USD"
+                raise ValueError(
+                    f"Daily {currency_name} limit for {item.name} is "
+                    f"{item.daily_limit_per_user}. You have already ordered "
+                    f"{ordered_quantity} today and this cart contains "
+                    f"{quantity}."
+                )
+
+    def create_order_from_cart(student, payment_method=None, currency="USD"):
         cart_data = session.get("cart", {})
         if not cart_data or any(
             not isinstance(quantity, int) or not 1 <= quantity <= 10 or
@@ -266,16 +452,18 @@ def register_routes(app):
             for item_id, quantity in cart_data.items()
         ):
             raise ValueError("Cart changed or contains unavailable items")
+        ensure_daily_meal_limit(student, cart_data, currency)
         order_number = generate_order_number()
-        total = 0
+        total = ZERO_MONEY
 
         order = Order(
             order_number=order_number,
             ticket_code=secrets.token_hex(8).upper(),
             payment_method=payment_method,
+            currency=currency,
             paid_at=datetime.utcnow(),
             student_id=student.id,
-            total_amount=0,
+            total_amount=ZERO_MONEY,
             notes=None
         )
         db.session.add(order)
@@ -284,7 +472,7 @@ def register_routes(app):
         for item_id, quantity in cart_data.items():
             item = MenuItem.query.get(int(item_id))
             if item and item.is_available and isinstance(quantity, int) and 1 <= quantity <= 10:
-                subtotal = item.price * quantity
+                subtotal = calculate_subtotal(item.price, quantity)
                 total += subtotal
                 db.session.add(OrderItem(
                     order_id=order.id,
@@ -475,9 +663,17 @@ def register_routes(app):
                             flash("Payment selection expired. Please return to checkout.", "danger")
                             return redirect(url_for("checkout"))
                         try:
-                            order = create_order_from_cart(student, payment_method=payment_method)
-                        except ValueError:
-                            flash("Cart items changed. Please check out again.", "danger")
+                            currency = session.get("pending_order_currency", "USD")
+                            if currency not in ORDER_CURRENCIES:
+                                flash("Order currency expired. Please return to checkout.", "danger")
+                                return redirect(url_for("checkout"))
+                            order = create_order_from_cart(
+                                student,
+                                payment_method=payment_method,
+                                currency=currency
+                            )
+                        except ValueError as exc:
+                            flash(str(exc), "danger")
                             return redirect(url_for("checkout"))
                         success_message = f"Order placed successfully! Order number: {order.order_number}"
                         redirect_response = redirect(url_for("order_confirmation", order_id=order.id))
@@ -490,6 +686,7 @@ def register_routes(app):
                     session.pop('2fa_purpose', None)
                     session.pop('registration_code_sent_at', None)
                     session.pop('pending_payment_method', None)
+                    session.pop('pending_order_currency', None)
                     session.pop('pending_order_cart', None)
                     flash(success_message, "success")
                     return redirect_response
@@ -761,7 +958,10 @@ def register_routes(app):
         completed_orders = Order.query.filter_by(status="completed").count()
 
         orders = Order.query.all()
-        total_sales = sum(order.total_amount for order in orders)
+        total_sales = sum(
+            (order.total_amount for order in orders),
+            start=ZERO_MONEY
+        )
 
         return render_template(
             "manager_dashboard.html",
@@ -902,6 +1102,12 @@ def register_routes(app):
             description = request.form.get("description", "").strip()
             price = request.form.get("price", "")
             category_id = request.form.get("category_id", "")
+            try:
+                daily_limit_per_user = int(request.form.get("daily_limit_per_user", ""))
+            except (TypeError, ValueError):
+                daily_limit_per_user = 0
+            daily_limit_usd_enabled = request.form.get("daily_limit_usd_enabled") == "on"
+            daily_limit_zig_enabled = request.form.get("daily_limit_zig_enabled") == "on"
             image_url = request.form.get("image_url", "").strip()
             preparation_time = request.form.get("preparation_time", 15, type=int)
             calories = request.form.get("calories", "", type=lambda x: int(x) if x else None)
@@ -914,10 +1120,22 @@ def register_routes(app):
                 categories = Category.query.filter_by(is_active=True).all()
                 return render_template("manager_meal_form.html", categories=categories)
 
+            if not 1 <= daily_limit_per_user <= app.config["MAX_ORDER_ITEMS"]:
+                flash(
+                    f"Daily meal limit must be between 1 and "
+                    f"{app.config['MAX_ORDER_ITEMS']}.",
+                    "danger"
+                )
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", categories=categories)
+
+            if not daily_limit_usd_enabled and not daily_limit_zig_enabled:
+                flash("Apply the daily meal limit to at least one currency.", "danger")
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", categories=categories)
+
             try:
-                price = float(price)
-                if not 0 < price <= (0.30 if name.casefold() == "water" else 1.50):
-                    raise ValueError("Price must be positive")
+                price = parse_menu_price(price, name)
             except ValueError:
                 flash("Price must be between $0.01 and $1.50 ($0.30 maximum for water).", "danger")
                 categories = Category.query.filter_by(is_active=True).all()
@@ -934,6 +1152,9 @@ def register_routes(app):
                 description=description,
                 price=price,
                 category_id=category_id,
+                daily_limit_per_user=daily_limit_per_user,
+                daily_limit_usd_enabled=daily_limit_usd_enabled,
+                daily_limit_zig_enabled=daily_limit_zig_enabled,
                 image_url=image_url if image_url else None,
                 preparation_time=preparation_time,
                 calories=calories,
@@ -963,15 +1184,36 @@ def register_routes(app):
         item = MenuItem.query.get_or_404(item_id)
 
         if request.method == "POST":
+            try:
+                daily_limit_per_user = int(request.form.get("daily_limit_per_user", ""))
+            except (TypeError, ValueError):
+                daily_limit_per_user = 0
+            if not 1 <= daily_limit_per_user <= app.config["MAX_ORDER_ITEMS"]:
+                flash(
+                    f"Daily meal limit must be between 1 and "
+                    f"{app.config['MAX_ORDER_ITEMS']}.",
+                    "danger"
+                )
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", item=item, categories=categories)
+
+            daily_limit_usd_enabled = request.form.get("daily_limit_usd_enabled") == "on"
+            daily_limit_zig_enabled = request.form.get("daily_limit_zig_enabled") == "on"
+            if not daily_limit_usd_enabled and not daily_limit_zig_enabled:
+                flash("Apply the daily meal limit to at least one currency.", "danger")
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", item=item, categories=categories)
+
             item.name = request.form.get("name", "").strip() or item.name
             item.description = request.form.get("description", "").strip()
+            item.daily_limit_per_user = daily_limit_per_user
+            item.daily_limit_usd_enabled = daily_limit_usd_enabled
+            item.daily_limit_zig_enabled = daily_limit_zig_enabled
             
             price = request.form.get("price", "")
             if price:
                 try:
-                    price = float(price)
-                    if not 0 < price <= (0.30 if item.name.casefold() == "water" else 1.50):
-                        raise ValueError("Price must be positive")
+                    price = parse_menu_price(price, item.name)
                     item.price = price
                 except ValueError:
                     flash("Price must be between $0.01 and $1.50 ($0.30 maximum for water).", "danger")
@@ -1002,7 +1244,7 @@ def register_routes(app):
             item.is_vegan = request.form.get("is_vegan") == "on"
             item.is_gluten_free = request.form.get("is_gluten_free") == "on"
             item.is_available = request.form.get("is_available") == "on"
-            if item.name.casefold() == "water" and item.price > 0.30:
+            if item.name.casefold() == "water" and item.price > Decimal("0.30"):
                 flash("Water cannot cost more than $0.30.", "danger")
                 categories = Category.query.filter_by(is_active=True).all()
                 return render_template("manager_meal_form.html", item=item, categories=categories)
@@ -1272,9 +1514,12 @@ def register_routes(app):
             order_item.menu_item_id = new_item.id
             order_item.quantity = quantity
             order_item.unit_price = new_item.price
-            order_item.subtotal = round(new_item.price * quantity, 2)
+            order_item.subtotal = calculate_subtotal(new_item.price, quantity)
 
-        order.total_amount = round(sum(item.subtotal for item in order.items), 2)
+        order.total_amount = sum(
+            (item.subtotal for item in order.items),
+            start=ZERO_MONEY
+        )
         db.session.commit()
         flash("Order meals and quantities updated.", "success")
         return redirect(url_for("manager_modify_orders", q=order.order_number))
@@ -1342,7 +1587,7 @@ def register_routes(app):
     def build_cart_summary():
         cart_data = session.get("cart", {})
         items = []
-        total = 0
+        total = ZERO_MONEY
         count = 0
 
         for item_id, quantity in cart_data.items():
@@ -1354,7 +1599,7 @@ def register_routes(app):
                 continue
             item = db.session.get(MenuItem, item_id)
             if item and item.is_available:
-                subtotal = round(item.price * quantity, 2)
+                subtotal = calculate_subtotal(item.price, quantity)
                 items.append({
                     "id": item.id,
                     "name": item.name,
@@ -1365,7 +1610,7 @@ def register_routes(app):
                 total += subtotal
                 count += quantity
 
-        return {"items": items, "total": round(total, 2), "count": count}
+        return {"items": items, "total": total.quantize(MONEY_QUANTUM), "count": count}
 
     def cart_json_response(message=None, status=200):
         response = build_cart_summary()
@@ -1380,12 +1625,12 @@ def register_routes(app):
     def cart():
         cart_data = session.get("cart", {})
         cart_items = []
-        total = 0
+        total = ZERO_MONEY
 
         for item_id, quantity in cart_data.items():
             item = MenuItem.query.get(int(item_id))
             if item and item.is_available:
-                subtotal = item.price * quantity
+                subtotal = calculate_subtotal(item.price, quantity)
                 cart_items.append({"item": item, "quantity": quantity, "subtotal": subtotal})
                 total += subtotal
 
@@ -1478,13 +1723,13 @@ def register_routes(app):
             flash("Your cart is empty.", "warning")
             return redirect(url_for("menu"))
 
-        total = 0
+        total = ZERO_MONEY
         order_items = []
 
         for item_id, quantity in cart_data.items():
             item = MenuItem.query.get(int(item_id))
             if item and item.is_available and isinstance(quantity, int) and 1 <= quantity <= 10:
-                subtotal = item.price * quantity
+                subtotal = calculate_subtotal(item.price, quantity)
                 order_items.append({"item": item, "quantity": quantity, "subtotal": subtotal})
                 total += subtotal
 
@@ -1498,8 +1743,14 @@ def register_routes(app):
                 return redirect(url_for("checkout"))
             payment_method = request.form.get("payment_method")
             payment_reference = request.form.get("payment_reference", "").strip()
+            currency = "USD"
             if payment_method not in ("ecocash", "gold_card", "bank_account") or not (4 <= len(payment_reference) <= 50):
                 flash("Choose a payment option and enter a demo account or phone identifier (4–50 characters).", "danger")
+                return redirect(url_for("checkout"))
+            try:
+                ensure_daily_meal_limit(current_user, cart_data, currency)
+            except ValueError as exc:
+                flash(str(exc), "danger")
                 return redirect(url_for("checkout"))
             if total > HIGH_VALUE_ORDER_LIMIT:
                 if not start_2fa(
@@ -1507,6 +1758,7 @@ def register_routes(app):
                     "high_value_order",
                     f"confirm your ${total:.2f} order",
                     pending_payment_method=payment_method,
+                    pending_order_currency=currency,
                     pending_order_cart=dict(cart_data)
                 ):
                     flash("Unable to send verification email right now. Please try again later.", "danger")
@@ -1514,7 +1766,15 @@ def register_routes(app):
                 flash("Please verify this order with the code sent to your email.", "warning")
                 return redirect(url_for("verify_2fa"))
 
-            order = create_order_from_cart(current_user, payment_method=payment_method)
+            try:
+                order = create_order_from_cart(
+                    current_user,
+                    payment_method=payment_method,
+                    currency=currency
+                )
+            except ValueError as exc:
+                flash(str(exc), "danger")
+                return redirect(url_for("checkout"))
             session.pop("checkout_csrf", None)
             flash(f"Demo payment successful! Order number: {order.order_number}", "success")
             return redirect(url_for("order_confirmation", order_id=order.id))
@@ -1568,8 +1828,10 @@ def register_routes(app):
                 matches.append(extract("month", Order.created_at) == month)
             amount_token = token.replace("$", "").replace(",", "")
             try:
-                matches.append(Order.total_amount == float(amount_token))
-            except ValueError:
+                amount = Decimal(amount_token)
+                if amount.is_finite():
+                    matches.append(Order.total_amount == amount)
+            except InvalidOperation:
                 pass
             orders_query = orders_query.filter(or_(*matches))
 
@@ -1740,19 +2002,19 @@ def seed_database():
         db.session.flush()
 
     menu = {
-        "Chicken Stew": (1.50, "Chicken stew served with sadza", "Main Meals"),
-        "Beef Sadza": (1.50, "Sadza with beef stew and vegetables", "Main Meals"),
-        "Rice and Stew": (1.20, "Rice with vegetable stew", "Main Meals"),
-        "Sadza and Beans": (0.80, "Sadza with sugar beans and vegetables", "Main Meals"),
-        "Sadza and Vegetables": (0.70, "Sadza with seasonal greens", "Vegetarian"),
-        "Rice and Chicken": (1.50, "Rice with chicken stew", "Main Meals"),
-        "Maputi": (0.40, "Roasted maize snack", "Snacks"),
-        "Fried Chips": (0.80, "Freshly fried potato chips", "Snacks"),
-        "Samosa": (0.50, "Vegetable samosa", "Snacks"),
-        "Banana": (0.30, "Fresh banana", "Snacks"),
-        "Tea": (0.30, "Hot tea", "Beverages"),
-        "Water": (0.30, "Bottled water 500ml", "Beverages"),
-        "Bean Stew": (1.00, "Sugar beans served with rice", "Vegetarian"),
+        "Chicken Stew": (Decimal("1.50"), "Chicken stew served with sadza", "Main Meals"),
+        "Beef Sadza": (Decimal("1.50"), "Sadza with beef stew and vegetables", "Main Meals"),
+        "Rice and Stew": (Decimal("1.20"), "Rice with vegetable stew", "Main Meals"),
+        "Sadza and Beans": (Decimal("0.80"), "Sadza with sugar beans and vegetables", "Main Meals"),
+        "Sadza and Vegetables": (Decimal("0.70"), "Sadza with seasonal greens", "Vegetarian"),
+        "Rice and Chicken": (Decimal("1.50"), "Rice with chicken stew", "Main Meals"),
+        "Maputi": (Decimal("0.40"), "Roasted maize snack", "Snacks"),
+        "Fried Chips": (Decimal("0.80"), "Freshly fried potato chips", "Snacks"),
+        "Samosa": (Decimal("0.50"), "Vegetable samosa", "Snacks"),
+        "Banana": (Decimal("0.30"), "Fresh banana", "Snacks"),
+        "Tea": (Decimal("0.30"), "Hot tea", "Beverages"),
+        "Water": (Decimal("0.30"), "Bottled water 500ml", "Beverages"),
+        "Bean Stew": (Decimal("1.00"), "Sugar beans served with rice", "Vegetarian"),
     }
     category_ids = {category.name: category.id for category in Category.query.all()}
     retired_items = {"Fish and Chips", "Pasta Carbonara", "Hamburger", "Chicken Wrap",
@@ -1761,7 +2023,9 @@ def seed_database():
     for item in MenuItem.query.all():
         if item.name in menu:
             price, description, category = menu[item.name]
-            if item.price > 1.50 or (item.name == "Water" and item.price != 0.30):
+            if item.price > Decimal("1.50") or (
+                item.name == "Water" and item.price != Decimal("0.30")
+            ):
                 item.price = price
             item.description = description
             item.category_id = category_ids[category]
@@ -1770,7 +2034,7 @@ def seed_database():
                 item.is_available = False
             else:
                 db.session.delete(item)
-        elif item.price > 1.50:
+        elif item.price > Decimal("1.50"):
             item.is_available = False
     for name, (price, description, category) in menu.items():
         if not MenuItem.query.filter_by(name=name).first():

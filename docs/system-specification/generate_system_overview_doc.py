@@ -358,7 +358,9 @@ def build():
     para(doc, "The public JSON endpoints are /api/menu, which lists available menu items, "
          "and /api/categories, which lists active categories. Startup creates missing tables, "
          "attempts to add missing columns, assigns ticket codes to older orders and seeds or "
-         "refreshes menu data. The local runner starts the Flask development server on port 5000.")
+         "refreshes menu data. JSON money values are serialized as decimal strings. Existing "
+         "non-SQLite databases need a dialect-specific migration for legacy floating-point money "
+         "columns. The local runner starts the Flask development server on port 5000.")
 
     heading(doc, "7. Controls and current limits")
     table(doc, ["Area", "Current state and implication"], [
@@ -370,7 +372,7 @@ def build():
         ("Configuration", "Production mode requires a configured Flask secret and ticket signing key. Configuration also contains fallback secrets and mail credentials that should be removed before real deployment."),
         ("Operations", "No stock reservation, refund flow, dedicated audit log, category management screen or student-facing alert delivery is implemented."),
         ("Reporting", "Manager sales is a sum of stored order totals, including orders regardless of status; it is not a reconciled financial report."),
-        ("Data integrity", "Monetary values use floating-point columns. The feedback one-per-order rule is enforced in the route rather than by a unique database constraint."),
+        ("Data integrity", "Monetary values use fixed-precision decimal columns and Python Decimal arithmetic; startup migrates legacy SQLite money columns. The feedback one-per-order rule is enforced in the route rather than by a unique database constraint."),
         ("Database changes", "The app uses create_all() and startup column additions instead of versioned migrations."),
     ], [1.35, 5.45])
 

@@ -48,6 +48,12 @@
                             <div class="mb-3">
                                 <span class="badge bg-primary">${{ "%.2f"|format(item.price) }}</span>
                                 <span class="badge bg-info">{{ item.category.name if item.category else 'N/A' }}</span>
+                                <span class="badge bg-secondary">
+                                    {{ item.daily_limit_per_user }} per user/day:
+                                    {% if item.daily_limit_usd_enabled %}USD{% endif %}
+                                    {% if item.daily_limit_usd_enabled and item.daily_limit_zig_enabled %}, {% endif %}
+                                    {% if item.daily_limit_zig_enabled %}ZiG{% endif %}
+                                </span>
                                 {% if item.is_available %}
                                     <span class="badge bg-success">Available</span>
                                 {% else %}

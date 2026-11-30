@@ -86,7 +86,7 @@ class MenuItem(db.Model):
 
     description = db.Column(db.Text)
 
-    price = db.Column(db.Float, nullable=False)
+    price = db.Column(db.Numeric(10, 2), nullable=False)
 
     category_id = db.Column(
         db.Integer,
@@ -97,6 +97,25 @@ class MenuItem(db.Model):
     image_url = db.Column(db.String(200))
 
     is_available = db.Column(db.Boolean, default=True)
+
+    daily_limit_per_user = db.Column(
+        db.Integer,
+        nullable=False,
+        default=20,
+        server_default="20"
+    )
+    daily_limit_usd_enabled = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=True,
+        server_default="1"
+    )
+    daily_limit_zig_enabled = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=True,
+        server_default="1"
+    )
 
     preparation_time = db.Column(db.Integer, default=15)
 
@@ -159,6 +178,7 @@ class Order(db.Model):
     ticket_code = db.Column(db.String(32), unique=True, index=True)
     ticket_extension_days = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     payment_method = db.Column(db.String(30))
+    currency = db.Column(db.String(3), nullable=False, default="USD", server_default="'USD'")
     paid_at = db.Column(db.DateTime)
     collected_at = db.Column(db.DateTime)
     collected_by_id = db.Column(db.Integer, db.ForeignKey("students.id"))
@@ -171,7 +191,7 @@ class Order(db.Model):
 
     status = db.Column(db.String(20), default="pending", index=True)
 
-    total_amount = db.Column(db.Float, nullable=False)
+    total_amount = db.Column(db.Numeric(12, 2), nullable=False)
 
     notes = db.Column(db.Text)
 
@@ -204,6 +224,7 @@ class Order(db.Model):
             "student": self.student.to_dict() if self.student else None,
             "status": self.status,
             "total_amount": self.total_amount,
+            "currency": self.currency,
             "items": [item.to_dict() for item in self.items],
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
@@ -228,9 +249,9 @@ class OrderItem(db.Model):
 
     quantity = db.Column(db.Integer, nullable=False, default=1)
 
-    unit_price = db.Column(db.Float, nullable=False)
+    unit_price = db.Column(db.Numeric(10, 2), nullable=False)
 
-    subtotal = db.Column(db.Float, nullable=False)
+    subtotal = db.Column(db.Numeric(12, 2), nullable=False)
 
     special_instructions = db.Column(db.Text)
 
