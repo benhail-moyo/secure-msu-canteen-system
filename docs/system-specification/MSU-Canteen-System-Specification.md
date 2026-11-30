@@ -28,7 +28,7 @@ The current repository is a **Flask prototype** implemented as one application, 
 
 The IT Director's Laravel/PHP preference is a production-stack decision. The technologies above describe the current Flask prototype; they do not commit the production system to Flask. PostgreSQL, Redis, a reverse proxy, image storage, SMS, and a managed secret store are not implemented or required by the prototype.
 
-**Data model.** `Student` holds all four roles. A `Category` has `MenuItem` records. An `Order` belongs to a student, contains `OrderItem` snapshots (`quantity`, `unit_price`, `subtotal`), and may have one `Feedback`. `Order` also holds ticket code, payment method, `paid_at`, collection fields, status, and ticket extension days. `Alert` records a manager authored notice. Monetary values use floating point columns.
+**Data model.** `Student` holds all four roles. A `Category` has `MenuItem` records. An `Order` belongs to a student, contains `OrderItem` snapshots (`quantity`, `unit_price`, `subtotal`), and may have one `Feedback`. `Order` also holds ticket code, payment method, `paid_at`, collection fields, status, and ticket extension days. `Alert` records a manager authored notice. Monetary values use fixed-precision decimal columns and Python `Decimal` arithmetic; startup converts legacy SQLite floating-point money columns while preserving their rows.
 
 **Primary state changes.** Checkout creates an order with `pending` status and `paid_at`; managers may set `pending`, `confirmed`, `preparing`, `ready`, `completed`, or `cancelled`; successful counter approval sets `completed`, `collected_at`, and `collected_by_id`. The ticket verification endpoint does not require `ready` status: any otherwise valid, uncollected, non-cancelled, non-completed order can pass.
 
@@ -110,7 +110,7 @@ The following tests are requirements for acceptance of a production implementati
 | Critical | Remove exposed fallback mail credential and all default role/secret keys; rotate affected credentials and provision staff accounts individually. | `config.py` contains defaults, and a role key creates new privileged accounts. |
 | High | Specify whether collection requires `ready`, and formalize legal order state transitions. | Current ticket checks allow collection before `ready`; manager status changes are broad. |
 | High | Store short-lived, attempt-limited verification challenges server side; add rate limits and consistent CSRF coverage. | 2FA and cart live in a signed browser cookie; only selected endpoints have explicit CSRF tokens. |
-| High | Define database, migrations, transactional guarantees, retention, backup/restore, and money precision. | SQLite default, startup schema sync, and floating point amounts are suitable mainly for prototype use. |
+| High | Define versioned database migrations, transactional guarantees, retention, and backup/restore for production. | SQLite is the default; startup sync converts legacy SQLite money columns, but a production deployment still needs versioned migrations and operational guarantees. |
 | Medium | Decide whether alerts must reach students, whether SMS is needed, and which reports/audit events are required. | Alert CRUD is manager facing; dashboard counts are limited. |
 | Medium | Define deployment topology and operational targets (TLS, uptime, logging, monitoring, capacity). | No production server or infrastructure manifests are in the repository. |
 
