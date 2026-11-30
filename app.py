@@ -20,6 +20,7 @@ mail = Mail()
 
 STALE_LOGIN_2FA_DAYS = 7
 HIGH_VALUE_ORDER_LIMIT = 100
+ORDER_CURRENCIES = ("USD", "ZWG")
 ORDER_STATUSES = ("pending", "confirmed", "preparing", "ready", "completed", "cancelled")
 TICKET_TIMEZONE = ZoneInfo("Africa/Harare")
 COMMON_WEAK_PASSWORDS = {
@@ -239,21 +240,30 @@ def register_routes(app):
         db.session.commit()
         login_user(student)
 
-    def ensure_daily_meal_limit(student, cart_data):
+    def ensure_daily_meal_limit(student, cart_data, currency="USD"):
+        if currency not in ORDER_CURRENCIES:
+            raise ValueError("Unsupported order currency")
+
         limit = app.config["MAX_ORDER_ITEMS"]
         now = datetime.now(TICKET_TIMEZONE)
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         day_end = day_start + timedelta(days=1)
         start_utc = day_start.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
         end_utc = day_end.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-        ordered_today = db.session.query(
-            func.coalesce(func.sum(OrderItem.quantity), 0)
-        ).join(Order, Order.id == OrderItem.order_id).filter(
-            Order.student_id == student.id,
-            Order.paid_at.isnot(None),
-            Order.created_at >= start_utc,
-            Order.created_at < end_utc
-        ).scalar()
+        ordered_by_currency_and_meal = {
+            (currency_code, meal_id): quantity
+            for currency_code, meal_id, quantity in db.session.query(
+                Order.currency,
+                OrderItem.menu_item_id,
+                func.coalesce(func.sum(OrderItem.quantity), 0)
+            ).join(Order, Order.id == OrderItem.order_id).filter(
+                Order.student_id == student.id,
+                Order.paid_at.isnot(None),
+                Order.created_at >= start_utc,
+                Order.created_at < end_utc
+            ).group_by(Order.currency, OrderItem.menu_item_id).all()
+        }
+        ordered_today = sum(ordered_by_currency_and_meal.values())
         cart_quantity = sum(cart_data.values())
 
         if ordered_today + cart_quantity > limit:
@@ -263,7 +273,27 @@ def register_routes(app):
                 f"{cart_quantity}."
             )
 
-    def create_order_from_cart(student, payment_method=None):
+        for item_id, quantity in cart_data.items():
+            item = db.session.get(MenuItem, int(item_id))
+            if not item:
+                raise ValueError("Cart changed or contains unavailable items")
+            currency_limit_enabled = (
+                item.daily_limit_usd_enabled if currency == "USD"
+                else item.daily_limit_zig_enabled
+            )
+            if not currency_limit_enabled:
+                continue
+            ordered_quantity = ordered_by_currency_and_meal.get((currency, item.id), 0)
+            if ordered_quantity + quantity > item.daily_limit_per_user:
+                currency_name = "ZiG" if currency == "ZWG" else "USD"
+                raise ValueError(
+                    f"Daily {currency_name} limit for {item.name} is "
+                    f"{item.daily_limit_per_user}. You have already ordered "
+                    f"{ordered_quantity} today and this cart contains "
+                    f"{quantity}."
+                )
+
+    def create_order_from_cart(student, payment_method=None, currency="USD"):
         cart_data = session.get("cart", {})
         if not cart_data or any(
             not isinstance(quantity, int) or not 1 <= quantity <= 10 or
@@ -271,7 +301,7 @@ def register_routes(app):
             for item_id, quantity in cart_data.items()
         ):
             raise ValueError("Cart changed or contains unavailable items")
-        ensure_daily_meal_limit(student, cart_data)
+        ensure_daily_meal_limit(student, cart_data, currency)
         order_number = generate_order_number()
         total = 0
 
@@ -279,6 +309,7 @@ def register_routes(app):
             order_number=order_number,
             ticket_code=secrets.token_hex(8).upper(),
             payment_method=payment_method,
+            currency=currency,
             paid_at=datetime.utcnow(),
             student_id=student.id,
             total_amount=0,
@@ -481,7 +512,15 @@ def register_routes(app):
                             flash("Payment selection expired. Please return to checkout.", "danger")
                             return redirect(url_for("checkout"))
                         try:
-                            order = create_order_from_cart(student, payment_method=payment_method)
+                            currency = session.get("pending_order_currency", "USD")
+                            if currency not in ORDER_CURRENCIES:
+                                flash("Order currency expired. Please return to checkout.", "danger")
+                                return redirect(url_for("checkout"))
+                            order = create_order_from_cart(
+                                student,
+                                payment_method=payment_method,
+                                currency=currency
+                            )
                         except ValueError as exc:
                             flash(str(exc), "danger")
                             return redirect(url_for("checkout"))
@@ -496,6 +535,7 @@ def register_routes(app):
                     session.pop('2fa_purpose', None)
                     session.pop('registration_code_sent_at', None)
                     session.pop('pending_payment_method', None)
+                    session.pop('pending_order_currency', None)
                     session.pop('pending_order_cart', None)
                     flash(success_message, "success")
                     return redirect_response
@@ -903,6 +943,12 @@ def register_routes(app):
             description = request.form.get("description", "").strip()
             price = request.form.get("price", "")
             category_id = request.form.get("category_id", "")
+            try:
+                daily_limit_per_user = int(request.form.get("daily_limit_per_user", ""))
+            except (TypeError, ValueError):
+                daily_limit_per_user = 0
+            daily_limit_usd_enabled = request.form.get("daily_limit_usd_enabled") == "on"
+            daily_limit_zig_enabled = request.form.get("daily_limit_zig_enabled") == "on"
             image_url = request.form.get("image_url", "").strip()
             preparation_time = request.form.get("preparation_time", 15, type=int)
             calories = request.form.get("calories", "", type=lambda x: int(x) if x else None)
@@ -912,6 +958,20 @@ def register_routes(app):
 
             if not name or not price or not category_id:
                 flash("Name, price, and category are required.", "danger")
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", categories=categories)
+
+            if not 1 <= daily_limit_per_user <= app.config["MAX_ORDER_ITEMS"]:
+                flash(
+                    f"Daily meal limit must be between 1 and "
+                    f"{app.config['MAX_ORDER_ITEMS']}.",
+                    "danger"
+                )
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", categories=categories)
+
+            if not daily_limit_usd_enabled and not daily_limit_zig_enabled:
+                flash("Apply the daily meal limit to at least one currency.", "danger")
                 categories = Category.query.filter_by(is_active=True).all()
                 return render_template("manager_meal_form.html", categories=categories)
 
@@ -935,6 +995,9 @@ def register_routes(app):
                 description=description,
                 price=price,
                 category_id=category_id,
+                daily_limit_per_user=daily_limit_per_user,
+                daily_limit_usd_enabled=daily_limit_usd_enabled,
+                daily_limit_zig_enabled=daily_limit_zig_enabled,
                 image_url=image_url if image_url else None,
                 preparation_time=preparation_time,
                 calories=calories,
@@ -964,8 +1027,31 @@ def register_routes(app):
         item = MenuItem.query.get_or_404(item_id)
 
         if request.method == "POST":
+            try:
+                daily_limit_per_user = int(request.form.get("daily_limit_per_user", ""))
+            except (TypeError, ValueError):
+                daily_limit_per_user = 0
+            if not 1 <= daily_limit_per_user <= app.config["MAX_ORDER_ITEMS"]:
+                flash(
+                    f"Daily meal limit must be between 1 and "
+                    f"{app.config['MAX_ORDER_ITEMS']}.",
+                    "danger"
+                )
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", item=item, categories=categories)
+
+            daily_limit_usd_enabled = request.form.get("daily_limit_usd_enabled") == "on"
+            daily_limit_zig_enabled = request.form.get("daily_limit_zig_enabled") == "on"
+            if not daily_limit_usd_enabled and not daily_limit_zig_enabled:
+                flash("Apply the daily meal limit to at least one currency.", "danger")
+                categories = Category.query.filter_by(is_active=True).all()
+                return render_template("manager_meal_form.html", item=item, categories=categories)
+
             item.name = request.form.get("name", "").strip() or item.name
             item.description = request.form.get("description", "").strip()
+            item.daily_limit_per_user = daily_limit_per_user
+            item.daily_limit_usd_enabled = daily_limit_usd_enabled
+            item.daily_limit_zig_enabled = daily_limit_zig_enabled
             
             price = request.form.get("price", "")
             if price:
@@ -1440,11 +1526,12 @@ def register_routes(app):
                 return redirect(url_for("checkout"))
             payment_method = request.form.get("payment_method")
             payment_reference = request.form.get("payment_reference", "").strip()
+            currency = "USD"
             if payment_method not in ("ecocash", "gold_card", "bank_account") or not (4 <= len(payment_reference) <= 50):
                 flash("Choose a payment option and enter a demo account or phone identifier (4–50 characters).", "danger")
                 return redirect(url_for("checkout"))
             try:
-                ensure_daily_meal_limit(current_user, cart_data)
+                ensure_daily_meal_limit(current_user, cart_data, currency)
             except ValueError as exc:
                 flash(str(exc), "danger")
                 return redirect(url_for("checkout"))
@@ -1454,6 +1541,7 @@ def register_routes(app):
                     "high_value_order",
                     f"confirm your ${total:.2f} order",
                     pending_payment_method=payment_method,
+                    pending_order_currency=currency,
                     pending_order_cart=dict(cart_data)
                 ):
                     flash("Unable to send verification email right now. Please try again later.", "danger")
@@ -1462,7 +1550,11 @@ def register_routes(app):
                 return redirect(url_for("verify_2fa"))
 
             try:
-                order = create_order_from_cart(current_user, payment_method=payment_method)
+                order = create_order_from_cart(
+                    current_user,
+                    payment_method=payment_method,
+                    currency=currency
+                )
             except ValueError as exc:
                 flash(str(exc), "danger")
                 return redirect(url_for("checkout"))
