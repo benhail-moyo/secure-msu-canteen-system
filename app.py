@@ -138,13 +138,13 @@ def sync_database_schema(app):
             columns = {col["name"] for col in inspector.get_columns("students")}
             if "is_verified" not in columns:
                 with db.engine.begin() as connection:
-                    connection.execute(text("ALTER TABLE students ADD COLUMN is_verified BOOLEAN DEFAULT 0"))
+                    connection.execute(text("ALTER TABLE students ADD COLUMN is_verified BOOLEAN DEFAULT FALSE"))
             if "last_login_at" not in columns:
                 with db.engine.begin() as connection:
-                    connection.execute(text("ALTER TABLE students ADD COLUMN last_login_at DATETIME"))
+                    add_column_to_table("students", Student.__table__.c.last_login_at)
             if "last_2fa_at" not in columns:
                 with db.engine.begin() as connection:
-                    connection.execute(text("ALTER TABLE students ADD COLUMN last_2fa_at DATETIME"))
+                    add_column_to_table("students", Student.__table__.c.last_2fa_at)
 
         if "orders" in existing_tables:
             columns = {col["name"] for col in inspector.get_columns("orders")}
@@ -1101,7 +1101,7 @@ def register_routes(app):
             name = request.form.get("name", "").strip()
             description = request.form.get("description", "").strip()
             price = request.form.get("price", "")
-            category_id = request.form.get("category_id", "")
+            category_id = request.form.get("category_id", type=int)
             try:
                 daily_limit_per_user = int(request.form.get("daily_limit_per_user", ""))
             except (TypeError, ValueError):
@@ -1220,7 +1220,7 @@ def register_routes(app):
                     categories = Category.query.filter_by(is_active=True).all()
                     return render_template("manager_meal_form.html", item=item, categories=categories)
 
-            category_id = request.form.get("category_id", "")
+            category_id = request.form.get("category_id", type=int)
             if category_id:
                 category = Category.query.get(category_id)
                 if category:
@@ -1550,7 +1550,7 @@ def register_routes(app):
 
     @app.route("/menu")
     def menu():
-        category_id = request.args.get("category")
+        category_id = request.args.get("category", type=int)
         search_query = request.args.get("q", "").strip()
         items_query = MenuItem.query.filter_by(is_available=True)
 

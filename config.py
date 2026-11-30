@@ -1,4 +1,22 @@
 import os
+from pathlib import Path
+from sqlalchemy.engine import make_url
+
+
+def database_url(value):
+    url = make_url(value)
+    if url.drivername in ("postgres", "postgresql"):
+        return url.set(drivername="postgresql+psycopg")
+    return url
+
+
+def configured_database_url():
+    value = os.environ.get("DATABASE_URL")
+    if not value:
+        local_config = Path(__file__).resolve().parent / "instance" / "postgres.url"
+        if local_config.is_file():
+            value = local_config.read_text(encoding="utf-8").strip()
+    return database_url(value or "sqlite:///canteen.db")
 
 
 class Config:
@@ -6,10 +24,7 @@ class Config:
 
     SECRET_KEY = os.environ.get("SECRET_KEY", "msu-canteen-secret-key-2026")
 
-    SQLALCHEMY_DATABASE_URI = os.environ.get(
-        "DATABASE_URL",
-        "sqlite:///canteen.db"
-    )
+    SQLALCHEMY_DATABASE_URI = configured_database_url()
 
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     TICKET_RSA_PRIVATE_KEY_PEM = os.environ.get("TICKET_RSA_PRIVATE_KEY_PEM")

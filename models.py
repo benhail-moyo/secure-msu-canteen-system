@@ -174,7 +174,7 @@ class Order(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
 
-    order_number = db.Column(db.String(20), unique=True, nullable=False, index=True)
+    order_number = db.Column(db.String(32), unique=True, nullable=False, index=True)
     ticket_code = db.Column(db.String(32), unique=True, index=True)
     ticket_extension_days = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     payment_method = db.Column(db.String(30))

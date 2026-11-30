@@ -23,7 +23,7 @@
         <div class="btn-group menu-category-group" role="group" aria-label="Filter meals by category">
             <a href="{{ url_for('menu', q=search_query or None) }}" class="btn btn-outline-primary {% if not selected_category %}active{% endif %}" {% if not selected_category %}aria-current="page"{% endif %}>All</a>
             {% for category in categories %}
-            <a href="{{ url_for('menu', category=category.id, q=search_query or None) }}" class="btn btn-outline-primary {% if selected_category == category.id|string %}active{% endif %}" {% if selected_category == category.id|string %}aria-current="page"{% endif %}>{{ category.name }}</a>
+            <a href="{{ url_for('menu', category=category.id, q=search_query or None) }}" class="btn btn-outline-primary {% if selected_category == category.id %}active{% endif %}" {% if selected_category == category.id %}aria-current="page"{% endif %}>{{ category.name }}</a>
             {% endfor %}
         </div>
     </nav>
