@@ -1119,29 +1119,20 @@ def register_routes(app):
             if not token or not secrets.compare_digest(token, request.form.get("csrf_token", "")):
                 return "Session expired. Reload the timetable.", 403
             window_id = request.form.get("window_id", type=int)
-            window = db.get_or_404(CollectionWindow, window_id) if window_id is not None else CollectionWindow()
-            if request.form.get("action") == "delete":
-                if window_id is None:
-                    return "Select a collection window.", 400
-                db.session.delete(window)
-                db.session.commit()
-                flash("Collection window removed.", "success")
-                return redirect(url_for("collection_timetable"))
-
-            name = request.form.get("name", "").strip()
+            if window_id is None:
+                return "Select an existing collection window.", 400
+            window = db.get_or_404(CollectionWindow, window_id)
             try:
                 starts_at = time.fromisoformat(request.form.get("starts_at", ""))
                 ends_at = time.fromisoformat(request.form.get("ends_at", ""))
-                if not 1 <= len(name) <= 60 or starts_at == ends_at or any(
+                if starts_at == ends_at or any(
                     value.tzinfo or value.second or value.microsecond for value in (starts_at, ends_at)
                 ):
                     raise ValueError
             except ValueError:
-                flash("Enter a name and select two different times.", "danger")
+                flash("Select two different times.", "danger")
                 return redirect(url_for("collection_timetable"))
-            window.name = name
             window.starts_at, window.ends_at = starts_at, ends_at
-            db.session.add(window)
             try:
                 db.session.commit()
             except IntegrityError:
