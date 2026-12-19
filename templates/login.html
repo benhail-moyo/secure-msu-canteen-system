@@ -16,6 +16,7 @@
 </div>
                     {% include "_login_roles.html" %}
                     <form method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
                         <div class="mb-3">
                             <label for="student_id" class="form-label">Student ID or Email</label>
                             <div class="input-group">

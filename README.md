@@ -1,6 +1,6 @@
 # MSU Canteen System
 
-The MSU Canteen System is a Flask web application for browsing meals, placing orders, and collecting meals using signed tickets. Managers maintain the menu and collection timetable, and cashiers verify and redeem tickets. Checkout currently uses a demonstration payment flow.
+The MSU Canteen System is a Flask web application for browsing meals, placing orders, and collecting meals using signed tickets. Managers maintain the menu and collection timetable, and cashiers verify and redeem tickets. Checkout supports Paynow hosted payments using a merchant integration in test mode.
 
 ## Run locally on Windows
 
@@ -46,3 +46,38 @@ In [pgAdmin 4](https://www.pgadmin.org/docs/pgadmin4/latest/), right-click **Ser
 | Parameters → Password File | Full path to `instance/postgres/canteen.pgpass` |
 
 Click **Save**, then expand **Databases → canteen → Schemas → public → Tables**. Right-click a table such as **orders** and choose **View/Edit Data → First 100 Rows** to browse its records. [pgAdmin connection settings](https://www.pgadmin.org/docs/pgadmin4/latest/server_dialog.html)
+
+## Paynow sandbox checkout
+
+Create a **USD Paynow merchant integration in test mode**. Paynow controls test mode in the merchant portal. Use the test integration credentials and the email address of the merchant who created that integration. [Paynow test mode](https://developers.paynow.co.zw/docs/paynow/test_mode/)
+
+Set these variables before starting the app. The public URL must be an HTTPS origin that reaches the canteen app. Paynow posts updates to `/payments/paynow/result` on that origin.
+
+| Variable | Purpose |
+| --- | --- |
+| `PAYNOW_INTEGRATION_ID` | Test integration ID |
+| `PAYNOW_INTEGRATION_KEY` | Test integration key, supplied privately |
+| `PAYNOW_MERCHANT_EMAIL` | Email for the test integration's merchant |
+| `PAYNOW_PUBLIC_URL` | Public HTTPS origin of the canteen app |
+
+1. Sign in as a student or visitor, add a meal, and choose **Continue to Paynow**.
+2. On the hosted page, sign in as the sandbox merchant and choose **TESTING: Faked Success**. Use a separate checkout to try cancellation.
+3. Return to the canteen or use **Check payment status** from **My Orders**. The app issues one ticket after a verified Paynow response confirms the payment, order reference, and amount.
+
+If initiation times out, use **Check payment status** before attempting another charge. Check the Paynow merchant portal if the order remains unresolved. [Paynow status polling](https://developers.paynow.co.zw/docs/paynow/polling_status/)
+
+## Admin and staff access
+
+Configure `MAIL_USERNAME`, `MAIL_PASSWORD`, and the SMTP settings for email verification. Set `ACCOUNT_PUBLIC_URL` to the HTTPS canteen origin when sharing invitations from a deployed app. Configure a unique `SECRET_KEY` of at least 32 characters in production.
+
+MSU IT provisions an individual Admin or replaces their key with the command below. Existing accounts created with shared keys require provisioning again. The command prompts for the key without displaying it.
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app app provision-admin admin@example.org
+```
+
+The Admin Dashboard lists all admins and provides **Change Admin Key**, which invalidates that admin's sessions. MSU IT can disable an admin with `flask --app app revoke-admin <email>`.
+
+To grant staff access, open **Manage Manager and Cashier invitations**, enter the approved work email in the relevant role section, and share the generated link. The recipient verifies their email with an OTP, sets a password, and then uses **Staff Sign-in**. **Deactivate** blocks a pending invitation or disables an activated account and its sessions. **Replace Link** creates a fresh invitation for the same role and email.
+
+Rotate any previously committed session, role, or mail credentials at their source as part of the cutover.

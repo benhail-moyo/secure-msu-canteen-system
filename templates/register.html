@@ -27,6 +27,7 @@
                     </div>
 
                     <form method="POST" id="registerForm" data-password-strength>
+                        <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
                         <div class="row">
                             <div class="col-md-6 mb-3" id="student_id_group">
                                 <label for="student_id" class="form-label" id="student_id_label">Student ID</label>

@@ -15,6 +15,7 @@
                     <p class="text-center text-muted mb-4">We've sent a 6-digit verification code to your email. Please enter it below to complete your registration.</p>
                     {% endif %}
                     <form method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
                         <div class="mb-3">
                             <label for="code" class="form-label">Verification Code</label>
                             <input type="text" class="form-control text-center" id="code" name="code" required maxlength="6" pattern="[0-9]{6}" placeholder="000000">
@@ -25,6 +26,7 @@
                     <hr>
                     {% if purpose == "registration" %}
                     <form method="POST" class="text-center">
+                        <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
                         <button type="submit" class="btn btn-link" name="action" value="resend">Resend verification code</button>
                     </form>
                     {% else %}

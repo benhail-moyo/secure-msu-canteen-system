@@ -12,9 +12,10 @@
             <a href="{{ url_for('menu') }}" class="btn btn-primary">
                 <i class="fas fa-utensils me-2"></i>View Menu
             </a>
-            <a href="{{ url_for('logout') }}" class="btn btn-outline-secondary">
-                <i class="fas fa-sign-out-alt me-2"></i>Logout
-            </a>
+            <form method="post" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
+                <button type="submit" class="btn btn-outline-secondary"><i class="fas fa-sign-out-alt me-2"></i>Logout</button>
+            </form>
         </div>
     </div>
 

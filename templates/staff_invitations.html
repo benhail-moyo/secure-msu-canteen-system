@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Staff Invitations{% endblock %}
+{% block content %}
+<div class="container py-4">
+    <a href="{{ url_for('admin_dashboard') }}">Back to Admin Dashboard</a>
+    <h1 class="mt-3">Staff invitations</h1>
+    {% if new_link %}
+    <div class="alert alert-success">
+        <label class="form-label" for="new-invitation">Copy the new invitation link to share it with the intended staff member.</label>
+        <input id="new-invitation" class="form-control" type="text" value="{{ new_link }}" readonly>
+    </div>
+    {% endif %}
+    {% for role, label in roles.items() %}
+    <section class="card card-body mb-4">
+        <h2 class="h4">{{ label }} accounts</h2>
+        <form method="post" class="row g-2 align-items-end mb-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="create">
+            <input type="hidden" name="role" value="{{ role }}">
+            <label class="col-sm-7">Approved work email
+                <input class="form-control" type="email" name="email" required maxlength="120">
+            </label>
+            <div class="col-sm-auto"><button class="btn btn-primary" type="submit">Create Link</button></div>
+        </form>
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead><tr><th>Email</th><th>Invitation</th><th>Account</th><th>Created (UTC)</th><th>Accepted (UTC)</th><th>Last sign-in (UTC)</th><th>Actions</th></tr></thead>
+                <tbody>
+                {% for invitation in invitations if invitation.role == role %}
+                    <tr>
+                        <td>{{ invitation.email }}</td>
+                        <td>{% if invitation.revoked_at %}Deactivated{% elif invitation.accepted_at %}Accepted{% elif invitation.expires_at <= now %}Expired{% else %}Pending{% endif %}</td>
+                        <td>{% if invitation.account %}{{ 'Active' if invitation.account.is_active else 'Disabled' }}{% else %}—{% endif %}</td>
+                        <td>{{ invitation.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                        <td>{{ invitation.accepted_at.strftime('%Y-%m-%d %H:%M') if invitation.accepted_at else '—' }}</td>
+                        <td>{{ invitation.account.last_login_at.strftime('%Y-%m-%d %H:%M') if invitation.account and invitation.account.last_login_at else '—' }}</td>
+                        <td>
+                            {% if not invitation.revoked_at %}
+                            <form method="post" class="d-flex gap-2">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <input type="hidden" name="invitation_id" value="{{ invitation.id }}">
+                                <button type="submit" name="action" value="replace" class="btn btn-sm btn-outline-primary">Replace Link</button>
+                                <button type="submit" name="action" value="revoke" class="btn btn-sm btn-outline-danger">Deactivate</button>
+                            </form>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% else %}
+                    <tr><td colspan="7">No invitations yet.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    {% endfor %}
+</div>
+{% endblock %}

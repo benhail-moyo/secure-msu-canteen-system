@@ -9,17 +9,20 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, time, timedelta
 from threading import Thread
+from account_access import PRIVILEGED, STAFF_ROLES, configure_session_key, privileged_login, register_access, require_csrf
+from payments import paynow, configured as paynow_configured, register_payment, PaynowError, PaynowRejected
 from time import sleep
 from zoneinfo import ZoneInfo
 from werkzeug.serving import is_running_from_reloader
 import hmac
+from hashlib import sha256
 import os
 import random
 import secrets
 import string
 
 from config import config
-from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken, CollectionWindow
+from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken, CollectionWindow, PaynowPayment, StaffAuditEvent
 from tickets import load_private_key, issue_ticket, verify_ticket_payload, expiry_for
 from collection import CLOSED_ORDER_STATES, collection_status, open_until, send_collection_reminders, ticket_problem
 
@@ -79,8 +82,9 @@ def create_app(config_name=None):
 
     app = Flask(__name__)
     app.config.from_object(config[config_name])
-    if config_name == "production" and (not os.environ.get("SECRET_KEY") or os.environ.get("SECRET_KEY") == "msu-canteen-secret-key-2026"):
+    if config_name == "production" and len(app.secret_key or "") < 32:
         raise RuntimeError("Configure a unique SECRET_KEY for production")
+    configure_session_key(app)
     app.ticket_private_key = load_private_key(app)
 
     db.init_app(app)
@@ -96,14 +100,18 @@ def create_app(config_name=None):
     def load_user(user_id):
         try:
             student = Student.query.get(int(user_id))
-            # Allow verified students, or any staff/manager/admin users (they verify on creation)
-            if student and (student.is_verified or student.role in ['manager', 'staff', 'admin']):
-                return student
-            return None
+            if student and student.is_verified and student.is_active:
+                if student.role not in PRIVILEGED or (
+                    student.access_version > 0 and session.get("access_version") == student.access_version
+                ):
+                    return student
         except (ValueError, TypeError):
             return None
 
     register_routes(app)
+    app.register_blueprint(paynow)
+    app.jinja_env.globals["paynow_configured"] = paynow_configured
+    register_access(app)
 
     @app.cli.command("collection-notifications")
     def collection_notifications():
@@ -120,7 +128,7 @@ def create_app(config_name=None):
                 CollectionWindow(name="Dinner", starts_at=time(16, 30), ends_at=time(19)),
             ])
         sync_database_schema(app)
-        for order in Order.query.filter_by(ticket_code=None).all():
+        for order in Order.query.filter(Order.ticket_code.is_(None), Order.paid_at.is_not(None)).all():
             order.ticket_code = secrets.token_hex(8).upper()
         db.session.commit()
         seed_database()
@@ -360,6 +368,8 @@ def register_routes(app):
             app.logger.error("Failed to send 2FA email: %s", exc)
             return False
 
+    app.extensions["access_send_email"] = send_2fa_email
+
     def email_code_digest(code, user_id, purpose):
         value = f"{user_id}:{purpose}:{code}".encode("utf-8")
         return hmac.new(app.secret_key.encode("utf-8"), value, "sha256").hexdigest()
@@ -444,7 +454,20 @@ def register_routes(app):
                     f"{quantity}."
                 )
 
-    def create_order_from_cart(student, payment_method=None, currency="USD"):
+    def start_paynow_checkout(student):
+        checkout_token = session.get("checkout_csrf")
+        if not checkout_token:
+            raise ValueError("Checkout session expired. Please try again.")
+        reference = sha256(f"{student.id}:{checkout_token}".encode()).hexdigest()[:32]
+        previous = PaynowPayment.query.filter_by(reference=reference).first()
+        if previous:
+            return redirect(url_for("paynow.status", reference=previous.reference), code=303)
+        active = PaynowPayment.query.filter_by(open_student_id=student.id).first()
+        if active:
+            return redirect(url_for("paynow.status", reference=active.reference), code=303)
+        if not paynow_configured():
+            flash("Paynow sandbox checkout is unavailable. Please try again later.", "warning")
+            return redirect(url_for("checkout"), code=303)
         cart_data = session.get("cart", {})
         if not cart_data or any(
             not isinstance(quantity, int) or not 1 <= quantity <= 10 or
@@ -452,16 +475,15 @@ def register_routes(app):
             for item_id, quantity in cart_data.items()
         ):
             raise ValueError("Cart changed or contains unavailable items")
-        ensure_daily_meal_limit(student, cart_data, currency)
+        ensure_daily_meal_limit(student, cart_data, "USD")
         order_number = generate_order_number()
         total = ZERO_MONEY
 
         order = Order(
             order_number=order_number,
-            ticket_code=secrets.token_hex(8).upper(),
-            payment_method=payment_method,
-            currency=currency,
-            paid_at=datetime.utcnow(),
+            payment_method="paynow",
+            currency="USD",
+            status="awaiting_payment",
             student_id=student.id,
             total_amount=ZERO_MONEY,
             notes=None
@@ -483,9 +505,43 @@ def register_routes(app):
                 ))
 
         order.total_amount = total
-        db.session.commit()
+        payment = PaynowPayment(order=order, open_student_id=student.id, reference=reference)
+        db.session.add(payment)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            active = PaynowPayment.query.filter(or_(
+                PaynowPayment.open_student_id == student.id, PaynowPayment.reference == reference
+            )).first()
+            if active:
+                return redirect(url_for("paynow.status", reference=active.reference), code=303)
+            raise
+        try:
+            destination = register_payment(payment)
+        except PaynowRejected:
+            changed = PaynowPayment.query.filter_by(order_id=order.id, state="starting").update(
+                {"state": "failed", "open_student_id": None}, synchronize_session=False
+            )
+            if changed:
+                order.status = "cancelled"
+            db.session.commit()
+            if not changed:
+                return redirect(url_for("paynow.status", reference=reference), code=303)
+            session.pop("checkout_csrf", None)
+            flash("Paynow could not start this payment. Your cart is available to retry.", "warning")
+            return redirect(url_for("checkout"), code=303)
+        except PaynowError:
+            PaynowPayment.query.filter_by(order_id=order.id, state="starting").update(
+                {"state": "uncertain"}, synchronize_session=False
+            )
+            db.session.commit()
+            session.pop("cart", None)
+            session.pop("checkout_csrf", None)
+            return redirect(url_for("paynow.status", reference=reference), code=303)
         session.pop("cart", None)
-        return order
+        session.pop("checkout_csrf", None)
+        return redirect(destination, code=303)
 
     @app.route("/")
     def index():
@@ -509,6 +565,7 @@ def register_routes(app):
             return redirect_user_by_role(current_user)
 
         if request.method == "POST":
+            require_csrf()
             account_type = request.form.get("account_type", "student").strip().lower()
             if account_type not in ["student", "visitor"]:
                 account_type = "student"
@@ -617,6 +674,7 @@ def register_routes(app):
             return redirect(url_for("register"))
 
         if request.method == "POST":
+            require_csrf()
             if purpose == "registration" and request.form.get("action") == "resend":
                 student = db.session.get(Student, session["pending_user_id"])
                 seconds_since_send = int(datetime.now(TICKET_TIMEZONE).timestamp()) - session.get("registration_code_sent_at", 0)
@@ -658,25 +716,15 @@ def register_routes(app):
                             session.pop("pending_order_cart", None)
                             return redirect(url_for("checkout"))
                         db.session.commit()
-                        payment_method = session.get('pending_payment_method')
-                        if payment_method not in ("ecocash", "gold_card", "bank_account"):
-                            flash("Payment selection expired. Please return to checkout.", "danger")
-                            return redirect(url_for("checkout"))
+                        session.pop("2fa_code", None)
+                        session.pop("pending_user_id", None)
+                        session.pop("2fa_purpose", None)
+                        session.pop("pending_order_cart", None)
                         try:
-                            currency = session.get("pending_order_currency", "USD")
-                            if currency not in ORDER_CURRENCIES:
-                                flash("Order currency expired. Please return to checkout.", "danger")
-                                return redirect(url_for("checkout"))
-                            order = create_order_from_cart(
-                                student,
-                                payment_method=payment_method,
-                                currency=currency
-                            )
+                            return start_paynow_checkout(student)
                         except ValueError as exc:
                             flash(str(exc), "danger")
                             return redirect(url_for("checkout"))
-                        success_message = f"Order placed successfully! Order number: {order.order_number}"
-                        redirect_response = redirect(url_for("order_confirmation", order_id=order.id))
                     else:
                         flash("Unknown verification request. Please try again.", "danger")
                         return redirect(url_for("login"))
@@ -685,8 +733,6 @@ def register_routes(app):
                     session.pop('pending_user_id', None)
                     session.pop('2fa_purpose', None)
                     session.pop('registration_code_sent_at', None)
-                    session.pop('pending_payment_method', None)
-                    session.pop('pending_order_currency', None)
                     session.pop('pending_order_cart', None)
                     flash(success_message, "success")
                     return redirect_response
@@ -703,6 +749,7 @@ def register_routes(app):
             return redirect_user_by_role(current_user)
 
         if request.method == "POST":
+            require_csrf()
             login_input = (request.form.get("student_id") or request.form.get("email") or "").strip()
             password = request.form.get("password")
 
@@ -756,13 +803,14 @@ def register_routes(app):
             return redirect_user_by_role(current_user)
 
         if request.method == "POST":
+            require_csrf()
             email = request.form.get("email", "").strip().lower()
             if not email:
                 flash("Please enter your email address.", "danger")
                 return render_template("forgot_password.html")
 
             student = Student.query.filter(
-                func.lower(Student.email) == email
+                func.lower(Student.email) == email, Student.role.in_(("student", "visitor"))
             ).first()
             if not student:
                 flash("Those details don't match an account. Check them and try again.", "danger")
@@ -802,6 +850,7 @@ def register_routes(app):
             return redirect(url_for("forgot_password"))
 
         if request.method == "POST":
+            require_csrf()
             entered_otp = request.form.get("otp", "").strip()
             if not entered_otp:
                 flash("Please enter the verification code.", "danger")
@@ -839,11 +888,12 @@ def register_routes(app):
             return redirect(url_for("verify_otp_password_reset"))
 
         student = Student.query.get(reset_request.student_id)
-        if not student:
+        if not student or student.role in PRIVILEGED:
             flash("The account associated with this reset link could not be found.", "danger")
             return redirect(url_for("login"))
 
         if request.method == "POST":
+            require_csrf()
             password = request.form.get("password")
             confirm_password = request.form.get("confirm_password")
 
@@ -889,34 +939,22 @@ def register_routes(app):
 
     @app.route("/admin/login", methods=["GET", "POST"])
     def admin_login():
-        return special_role_login(
-            role="admin",
-            required_key=app.config["ADMIN_KEY"],
-            dashboard_endpoint="admin_dashboard",
-            template="admin_login.html"
-        )
+        return privileged_login({"admin"}, "Admin Login", "access_key", redirect_user_by_role)
 
     @app.route("/manager/login", methods=["GET", "POST"])
     def manager_login():
-        return special_role_login(
-            role="manager",
-            required_key=app.config["MANAGER_KEY"],
-            dashboard_endpoint="manager_dashboard",
-            template="manager_login.html"
-        )
+        return redirect(url_for("staff_login"), code=303)
 
     @app.route("/staff/login", methods=["GET", "POST"])
     def staff_login():
-        return special_role_login(
-            role="staff",
-            required_key=app.config["STAFF_KEY"],
-            dashboard_endpoint="staff_dashboard",
-            template="staff_login.html"
-        )
+        return privileged_login(STAFF_ROLES, "Staff Sign-in", "password", redirect_user_by_role)
 
-    @app.route("/logout")
+    @app.post("/logout")
     @login_required
     def logout():
+        require_csrf()
+        session.pop("access_version", None)
+        session.pop("account_access_csrf", None)
         logout_user()
         flash("You have been logged out.", "info")
         return redirect(url_for("login"))
@@ -940,6 +978,7 @@ def register_routes(app):
 
         return render_template(
             "admin_dashboard.html",
+            admins=Student.query.filter_by(role="admin").order_by(Student.email).all(),
             total_students=total_students,
             total_staff=total_staff,
             total_orders=total_orders,
@@ -959,7 +998,8 @@ def register_routes(app):
 
         orders = Order.query.all()
         total_sales = sum(
-            (order.total_amount for order in orders),
+            (order.total_amount for order in orders if order.paid_at and
+             (not order.paynow_payment or order.paynow_payment.state == "paid")),
             start=ZERO_MONEY
         )
 
@@ -1021,7 +1061,7 @@ def register_routes(app):
             if not payload:
                 return jsonify(error="Invalid ticket signature."), 400
             order = db.session.get(Order, payload["id"])
-            if not order or order.ticket_code != payload.get("code") or order.student.student_id != payload.get("reg") or not order.created_at or payload.get("exp") not in (int(expiry_for(order.created_at, days).timestamp()) for days in range((order.ticket_extension_days or 0) + 1)):
+            if not order or order.ticket_code != payload.get("code") or order.student.student_id != payload.get("reg") or not order.ticket_started_at or payload.get("exp") not in (int(expiry_for(order.ticket_started_at, days).timestamp()) for days in range((order.ticket_extension_days or 0) + 1)):
                 return jsonify(error="Ticket details do not match the server."), 400
         else:
             order = Order.query.filter_by(ticket_code=code).first()
@@ -1057,6 +1097,7 @@ def register_routes(app):
             Order.status.notin_(CLOSED_ORDER_STATES),
             Order.collected_at.is_(None),
             Order.paid_at.is_not(None),
+            ~Order.paynow_payment.has(PaynowPayment.state != "paid"),
         ).update({
             "collected_at": datetime.utcnow(), "collected_by_id": current_user.id,
             "status": "completed"}, synchronize_session=False)
@@ -1377,6 +1418,8 @@ def register_routes(app):
             if action == "delete":
                 if window.name in DEFAULT_COLLECTION_NAMES:
                     return "Default collection windows cannot be removed.", 400
+                db.session.add(StaffAuditEvent(actor_id=current_user.id, action="collection_window_removed",
+                                              subject_id=window.id))
                 db.session.delete(window)
                 db.session.commit()
                 flash("Custom collection window removed.", "success")
@@ -1394,6 +1437,10 @@ def register_routes(app):
             window.starts_at, window.ends_at = starts_at, ends_at
             db.session.add(window)
             try:
+                db.session.flush()
+                db.session.add(StaffAuditEvent(actor_id=current_user.id,
+                                              action="collection_window_added" if action == "add" else "collection_window_updated",
+                                              subject_id=window.id))
                 db.session.commit()
             except IntegrityError:
                 db.session.rollback()
@@ -1439,10 +1486,10 @@ def register_routes(app):
             orders=orders,
             available_items=available_items,
             manager_order_csrf=session["manager_order_csrf"],
-            ticket_expiry=lambda order: expiry_for(order.created_at, order.ticket_extension_days or 0),
+            ticket_expiry=lambda order: expiry_for(order.ticket_started_at, order.ticket_extension_days or 0),
             can_extend_ticket=lambda order: order.paid_at and order.ticket_code and not order.collected_at
                 and order.status not in ("completed", "cancelled") and not order.ticket_extension_days
-                and order.created_at and datetime.now(TICKET_TIMEZONE) < expiry_for(order.created_at, 1),
+                and order.ticket_started_at and datetime.now(TICKET_TIMEZONE) < expiry_for(order.ticket_started_at, 1),
             status_filter=status_filter,
             search_term=search_term,
             order_statuses=MANUAL_ORDER_STATUSES
@@ -1457,6 +1504,9 @@ def register_routes(app):
             return redirect_user_by_role(current_user)
 
         order = Order.query.get_or_404(order_id)
+        if order.paynow_payment and order.paynow_payment.state != "paid":
+            flash("Manage payment changes through Paynow before changing this order.", "warning")
+            return redirect(url_for("manager_modify_orders", q=order.order_number))
         new_status = request.form.get("status", "").strip()
         if new_status not in MANUAL_ORDER_STATUSES:
             flash("Select a valid order status.", "danger")
@@ -1488,6 +1538,9 @@ def register_routes(app):
             return redirect_user_by_role(current_user)
 
         order = Order.query.get_or_404(order_id)
+        if order.paynow_payment:
+            flash("Manage payment changes through Paynow before changing this order.", "warning")
+            return redirect(url_for("manager_modify_orders", q=order.order_number))
         if not session.get("manager_order_csrf") or not secrets.compare_digest(request.form.get("manager_order_csrf", ""), session["manager_order_csrf"]):
             flash("Manager session expired. Reload the order page.", "danger")
             return redirect(url_for("manager_modify_orders", q=order.order_number))
@@ -1536,7 +1589,7 @@ def register_routes(app):
             return redirect(url_for("manager_modify_orders", q=order.order_number))
         if (not order.paid_at or not order.ticket_code or order.collected_at or
                 order.status in ("completed", "cancelled") or order.ticket_extension_days or
-                not order.created_at or datetime.now(TICKET_TIMEZONE) >= expiry_for(order.created_at, 1)):
+                not order.ticket_started_at or datetime.now(TICKET_TIMEZONE) >= expiry_for(order.ticket_started_at, 1)):
             flash("This ticket cannot be extended.", "danger")
             return redirect(url_for("manager_modify_orders", q=order.order_number))
         order.ticket_extension_days = 1
@@ -1717,6 +1770,10 @@ def register_routes(app):
             flash("Only students and visitors can place orders.", "danger")
             return redirect_user_by_role(current_user)
 
+        active = PaynowPayment.query.filter_by(open_student_id=current_user.id).first()
+        if active:
+            return redirect(url_for("paynow.status", reference=active.reference), code=303)
+
         cart_data = session.get("cart", {})
 
         if not cart_data:
@@ -1741,11 +1798,9 @@ def register_routes(app):
             if not session.get("checkout_csrf") or not secrets.compare_digest(request.form.get("checkout_csrf", ""), session["checkout_csrf"]):
                 flash("Checkout session expired. Please try again.", "danger")
                 return redirect(url_for("checkout"))
-            payment_method = request.form.get("payment_method")
-            payment_reference = request.form.get("payment_reference", "").strip()
             currency = "USD"
-            if payment_method not in ("ecocash", "gold_card", "bank_account") or not (4 <= len(payment_reference) <= 50):
-                flash("Choose a payment option and enter a demo account or phone identifier (4–50 characters).", "danger")
+            if not paynow_configured():
+                flash("Paynow sandbox checkout is unavailable.", "warning")
                 return redirect(url_for("checkout"))
             try:
                 ensure_daily_meal_limit(current_user, cart_data, currency)
@@ -1757,8 +1812,6 @@ def register_routes(app):
                     current_user,
                     "high_value_order",
                     f"confirm your ${total:.2f} order",
-                    pending_payment_method=payment_method,
-                    pending_order_currency=currency,
                     pending_order_cart=dict(cart_data)
                 ):
                     flash("Unable to send verification email right now. Please try again later.", "danger")
@@ -1767,19 +1820,12 @@ def register_routes(app):
                 return redirect(url_for("verify_2fa"))
 
             try:
-                order = create_order_from_cart(
-                    current_user,
-                    payment_method=payment_method,
-                    currency=currency
-                )
+                return start_paynow_checkout(current_user)
             except ValueError as exc:
                 flash(str(exc), "danger")
                 return redirect(url_for("checkout"))
-            session.pop("checkout_csrf", None)
-            flash(f"Demo payment successful! Order number: {order.order_number}", "success")
-            return redirect(url_for("order_confirmation", order_id=order.id))
 
-        session["checkout_csrf"] = secrets.token_urlsafe(32)
+        session.setdefault("checkout_csrf", secrets.token_urlsafe(32))
         return render_template("checkout.html", order_items=order_items, total=total, checkout_csrf=session["checkout_csrf"])
 
     @app.route("/order/<int:order_id>")
@@ -1791,8 +1837,8 @@ def register_routes(app):
             flash("Access denied.", "danger")
             return redirect(url_for("menu"))
 
-        signed_ticket = issue_ticket(order, app.ticket_private_key) if order.paid_at and order.ticket_code else None
-        expires_at = expiry_for(order.created_at, order.ticket_extension_days or 0) if signed_ticket else None
+        signed_ticket = issue_ticket(order, app.ticket_private_key) if order.paid_at and order.ticket_code and (not order.paynow_payment or order.paynow_payment.state == "paid") else None
+        expires_at = expiry_for(order.ticket_started_at, order.ticket_extension_days or 0) if signed_ticket else None
         return render_template("order_confirmation.html", order=order, signed_ticket=signed_ticket, expires_at=expires_at)
 
     @app.route("/orders")
@@ -1909,57 +1955,6 @@ def register_routes(app):
 # HELPERS
 # ─────────────────────────────────────────────────────────────────
 
-def special_role_login(role, required_key, dashboard_endpoint, template):
-    """
-    Login for admin, manager, and staff.
-
-    These users do not sign up via the public register page.
-    They enter their email + the role-specific access key.
-    If the email is new and the key is correct, the account is created automatically.
-    After a successful login they are redirected to their dashboard AND can also
-    navigate to the menu just like a student.
-    """
-
-    if current_user.is_authenticated:
-        return redirect_user_by_role(current_user)
-
-    if request.method == "POST":
-        email = request.form.get("email")
-        access_key = request.form.get("access_key")
-
-        if not email or not access_key:
-            flash("Please enter your email and access key.", "danger")
-            return redirect(request.path)
-
-        if access_key != required_key:
-            flash("Invalid access key.", "danger")
-            return redirect(request.path)
-
-        user = Student.query.filter_by(email=email).first()
-
-        if user:
-            if user.role != role:
-                flash(f"This email is already registered as {user.role}.", "danger")
-                return redirect(request.path)
-        else:
-            user = Student(
-                student_id=generate_system_user_id(role),
-                name=f"{role.title()} User",
-                email=email,
-                password_hash=generate_password_hash(required_key),
-                role=role,
-                is_verified=True
-            )
-            db.session.add(user)
-            db.session.commit()
-
-        login_user(user)
-        flash(f"Logged in successfully as {role}.", "success")
-        return redirect(url_for(dashboard_endpoint))
-
-    return render_template(template, role=role)
-
-
 def redirect_user_by_role(user):
     """Redirect logged-in users to the correct dashboard."""
     if user.role == "admin":
@@ -2057,4 +2052,4 @@ if __name__ == "__main__":
     app = create_app()
     if is_running_from_reloader():
         Thread(target=run_collection_notifications, args=(app,), daemon=True).start()
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    app.run(host="0.0.0.0", port=5000)

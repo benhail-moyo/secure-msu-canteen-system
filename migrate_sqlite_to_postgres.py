@@ -6,7 +6,7 @@ import sqlite3
 from itertools import zip_longest
 from pathlib import Path
 
-from sqlalchemy import Integer, String, create_engine, func, inspect, select, text
+from sqlalchemy import Integer, String, create_engine, func, inspect, literal, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from config import database_url
@@ -23,6 +23,7 @@ def migrate(source_path, destination_url):
     tables = db.metadata.sorted_tables
     counts = {}
     maxima = {}
+    source_queries = {}
 
     try:
         with source.connect() as read, destination.begin() as write:
@@ -35,11 +36,19 @@ def migrate(source_path, destination_url):
             source_schema = inspect(read)
             for table in tables:
                 if not source_schema.has_table(table.name):
+                    if table.name in {"paynow_payments", "staff_invitations", "staff_audit_events"}:
+                        continue
                     raise ValueError(f"SQLite table {table.name} is missing.")
                 source_columns = {column["name"] for column in source_schema.get_columns(table.name)}
                 missing = set(table.c.keys()) - source_columns
+                if table.name == "students":
+                    missing.discard("access_version")
                 if missing:
                     raise ValueError(f"SQLite table {table.name} is missing columns: {', '.join(sorted(missing))}.")
+                source_queries[table.name] = select(*[
+                    column if column.name in source_columns else literal(0).label(column.name)
+                    for column in table.columns
+                ]).order_by(*table.primary_key.columns)
                 for column in table.columns:
                     if isinstance(column.type, String) and column.type.length:
                         longest = read.execute(select(func.max(func.length(column)))).scalar()
@@ -54,10 +63,14 @@ def migrate(source_path, destination_url):
                     raise ValueError(f"PostgreSQL table {table.name} already contains data. Use an empty destination.")
 
             for table in tables:
+                source_query = source_queries.get(table.name)
+                if source_query is None:
+                    counts[table.name] = 0
+                    continue
                 primary_key = list(table.primary_key.columns)
                 ordered = select(table).order_by(*primary_key)
                 count = 0
-                for batch in read.execute(ordered).mappings().partitions(500):
+                for batch in read.execute(source_query).mappings().partitions(500):
                     write.execute(table.insert(), [dict(row) for row in batch])
                     count += len(batch)
                     if len(primary_key) == 1 and isinstance(primary_key[0].type, Integer):
@@ -65,7 +78,7 @@ def migrate(source_path, destination_url):
 
                 written = write.execution_options(stream_results=True)
                 with written.execute(ordered) as results:
-                    for original, copied in zip_longest(read.execute(ordered), results):
+                    for original, copied in zip_longest(read.execute(source_query), results):
                         if original != copied:
                             raise ValueError(f"PostgreSQL verification failed for table {table.name}.")
                 write.execution_options(stream_results=False)

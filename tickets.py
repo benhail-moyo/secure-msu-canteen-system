@@ -49,7 +49,7 @@ def load_private_key(app):
 def issue_ticket(order, private_key):
     payload = {"v": 1, "id": order.id, "code": order.ticket_code,
                "reg": order.student.student_id,
-               "exp": int(expiry_for(order.created_at, order.ticket_extension_days or 0).timestamp())}
+               "exp": int(expiry_for(order.ticket_started_at, order.ticket_extension_days or 0).timestamp())}
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
     signature = private_key.sign(body, padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH), hashes.SHA256())
     return "MSUT1." + _b64(body) + "." + _b64(signature)

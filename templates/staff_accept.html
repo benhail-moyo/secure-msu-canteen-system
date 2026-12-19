@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Activate staff account{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <div class="card card-body mx-auto shadow-sm" style="max-width: 34rem">
+        <h1 class="h3">Activate your {{ role }} account</h1>
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="send">
+            <label for="work-email" class="form-label">Approved work email</label>
+            <input id="work-email" class="form-control mb-3" type="email" name="email" autocomplete="email" maxlength="120" required>
+            <button type="submit" class="btn btn-outline-primary">{{ 'Resend code' if code_sent else 'Send verification code' }}</button>
+        </form>
+        {% if code_sent %}
+        <hr>
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="accept">
+            <label for="confirm-email" class="form-label">Approved work email</label>
+            <input id="confirm-email" class="form-control mb-3" type="email" name="email" autocomplete="email" maxlength="120" required>
+            <label for="otp-code" class="form-label">Email verification code</label>
+            <input id="otp-code" class="form-control mb-3" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+            <label for="staff-password" class="form-label">New password (at least 15 characters)</label>
+            <input id="staff-password" class="form-control mb-3" type="password" name="password" autocomplete="new-password" minlength="15" maxlength="128" required>
+            <label for="staff-confirm" class="form-label">Confirm password</label>
+            <input id="staff-confirm" class="form-control mb-3" type="password" name="confirm_password" autocomplete="new-password" minlength="15" maxlength="128" required>
+            <button type="submit" class="btn btn-primary">Activate account</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

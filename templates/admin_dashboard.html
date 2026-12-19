@@ -12,9 +12,10 @@
             <a href="{{ url_for('menu') }}" class="btn btn-primary">
                 <i class="fas fa-utensils me-2"></i>View Menu
             </a>
-            <a href="{{ url_for('logout') }}" class="btn btn-outline-secondary">
-                <i class="fas fa-sign-out-alt me-2"></i>Logout
-            </a>
+            <form method="post" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
+                <button type="submit" class="btn btn-outline-secondary"><i class="fas fa-sign-out-alt me-2"></i>Logout</button>
+            </form>
         </div>
     </div>
 
@@ -103,5 +104,37 @@
         </div>
     </div>
 
+    <section class="card card-body mt-4">
+        <h2 class="h4">Admin accounts</h2>
+        <a class="btn btn-outline-primary align-self-start mb-3" href="{{ url_for('access.invitations') }}">Manage Manager and Cashier invitations</a>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Last sign-in (UTC)</th></tr></thead>
+                <tbody>
+                {% for admin in admins %}
+                    <tr>
+                        <td>{{ admin.name }}</td><td>{{ admin.email }}</td>
+                        <td>{% if not admin.access_version %}Provisioning required{% elif admin.is_active %}Active{% else %}Disabled{% endif %}</td>
+                        <td>{{ admin.last_login_at.strftime('%Y-%m-%d %H:%M') if admin.last_login_at else '—' }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <h2 class="h4 mt-3">Change Admin Key</h2>
+        <form method="post" class="row g-3 align-items-end" action="{{ url_for('access.change_key') }}">
+            <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
+            <label class="col-md-3">Current Admin Key
+                <input class="form-control" type="password" name="current_key" autocomplete="current-password" maxlength="128" required>
+            </label>
+            <label class="col-md-3">New Admin Key
+                <input class="form-control" type="password" name="new_key" autocomplete="new-password" minlength="15" maxlength="128" required>
+            </label>
+            <label class="col-md-3">Confirm new key
+                <input class="form-control" type="password" name="confirm_key" autocomplete="new-password" minlength="15" maxlength="128" required>
+            </label>
+            <div class="col-md-auto"><button class="btn btn-primary" type="submit">Change Key and Sign Out</button></div>
+        </form>
+    </section>
 </div>
 {% endblock %}

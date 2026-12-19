@@ -33,6 +33,7 @@ class Student(UserMixin, db.Model):
     last_login_at = db.Column(db.DateTime)
 
     last_2fa_at = db.Column(db.DateTime)
+    access_version = db.Column(db.Integer, nullable=False, default=0, server_default="0")
 
     def __repr__(self):
         return f"<Student {self.email} - {self.role}>"
@@ -217,6 +218,10 @@ class Order(db.Model):
     def __repr__(self):
         return f"<Order {self.order_number}>"
 
+    @property
+    def ticket_started_at(self):
+        return self.paid_at if self.payment_method == "paynow" else self.created_at
+
     def to_dict(self):
         return {
             "id": self.id,
@@ -228,6 +233,50 @@ class Order(db.Model):
             "items": [item.to_dict() for item in self.items],
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
+
+
+class PaynowPayment(db.Model):
+    __tablename__ = "paynow_payments"
+
+    order_id = db.Column(db.Integer, db.ForeignKey("orders.id"), primary_key=True)
+    open_student_id = db.Column(db.Integer, db.ForeignKey("students.id"), unique=True)
+    reference = db.Column(db.String(32), nullable=False, unique=True)
+    provider_reference = db.Column(db.String(80), unique=True)
+    browser_url = db.Column(db.Text)
+    poll_url = db.Column(db.Text)
+    state = db.Column(db.String(24), nullable=False, default="starting")
+    order = db.relationship("Order", backref=db.backref("paynow_payment", uselist=False))
+
+
+class StaffInvitation(db.Model):
+    __tablename__ = "staff_invitations"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(120), nullable=False)
+    active_email = db.Column(db.String(120), unique=True)
+    role = db.Column(db.String(20), nullable=False)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("students.id"), nullable=False)
+    revoked_by_id = db.Column(db.Integer, db.ForeignKey("students.id"))
+    account_id = db.Column(db.Integer, db.ForeignKey("students.id"))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    accepted_at = db.Column(db.DateTime)
+    revoked_at = db.Column(db.DateTime)
+    otp_hash = db.Column(db.String(64))
+    otp_sent_at = db.Column(db.DateTime)
+    otp_attempts = db.Column(db.Integer, nullable=False, default=0)
+    account = db.relationship("Student", foreign_keys=[account_id])
+
+
+class StaffAuditEvent(db.Model):
+    __tablename__ = "staff_audit_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey("students.id"), nullable=False)
+    action = db.Column(db.String(60), nullable=False)
+    subject_id = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
 class OrderItem(db.Model):

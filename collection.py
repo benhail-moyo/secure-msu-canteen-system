@@ -30,7 +30,7 @@ def open_until(now):
 def ticket_problem(order, now):
     if not order or not order.ticket_code:
         return "Invalid ticket code or registration number."
-    if not order.paid_at:
+    if not order.paid_at or (order.paynow_payment and order.paynow_payment.state != "paid"):
         return "Ticket has no confirmed payment."
     if order.collected_at:
         return "Ticket already collected."
@@ -38,7 +38,7 @@ def ticket_problem(order, now):
         return "Order was cancelled."
     if order.status == "completed":
         return "Order already completed."
-    if not order.created_at or now >= expiry_for(order.created_at, order.ticket_extension_days or 0):
+    if not order.ticket_started_at or now >= expiry_for(order.ticket_started_at, order.ticket_extension_days or 0):
         return "Ticket expired."
     return None
 
@@ -80,7 +80,7 @@ def send_collection_reminders(app, mail):
     recent_cutoff = now.astimezone(timezone.utc).replace(tzinfo=None) - timedelta(days=3)
     orders = db.session.query(Order.id).outerjoin(CollectionNotice).filter(
         Order.status.notin_(CLOSED_ORDER_STATES),
-        Order.created_at >= recent_cutoff,
+        db.or_(Order.created_at >= recent_cutoff, Order.paid_at >= recent_cutoff),
         Order.paid_at.is_not(None),
         Order.ticket_code.is_not(None),
         Order.collected_at.is_(None),
@@ -102,7 +102,7 @@ def send_collection_reminders(app, mail):
         closes_at = open_until(now)
         if not closes_at or ticket_problem(order, now):
             continue
-        closes_at = min(closes_at, expiry_for(order.created_at, order.ticket_extension_days or 0))
+        closes_at = min(closes_at, expiry_for(order.ticket_started_at, order.ticket_extension_days or 0))
         closing = closes_at.strftime("%H:%M on %A, %d %B")
         try:
             mail.send(Message(

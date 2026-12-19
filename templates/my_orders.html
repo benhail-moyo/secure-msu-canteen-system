@@ -56,7 +56,9 @@
                         {% set shown_status = display_order_status(order) %}
                         <td><span class="badge rounded-pill bg-{% if shown_status == 'pending' %}secondary{% elif shown_status == 'confirmed' %}info{% elif shown_status == 'preparing' %}warning{% elif shown_status == 'ready' %}success{% elif shown_status == 'completed' %}primary{% elif shown_status == 'cancelled' %}danger{% else %}secondary{% endif %}">{{ shown_status|title }}</span></td>
                         <td class="text-end text-nowrap">
-                            {% if current_user.role in ['student', 'visitor'] %}
+                            {% if current_user.role in ['student', 'visitor'] and order.paynow_payment and order.paynow_payment.state != 'paid' %}
+                            <a href="{{ url_for('paynow.status', reference=order.paynow_payment.reference) }}" class="btn btn-outline-primary btn-sm">View payment</a>
+                            {% elif current_user.role in ['student', 'visitor'] and order.paid_at and order.ticket_code %}
                             <a href="{{ url_for('order_confirmation', order_id=order.id) }}" class="btn btn-outline-success btn-sm" aria-label="View ticket for order {{ order.order_number }}">
                                 <i class="fas fa-ticket me-1" aria-hidden="true"></i>View ticket
                             </a>

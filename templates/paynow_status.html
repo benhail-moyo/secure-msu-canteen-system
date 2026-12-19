@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Paynow Payment{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <h1>Paynow payment</h1>
+    <p>Order {{ payment.order.order_number }} · USD {{ "%.2f"|format(payment.order.total_amount) }}</p>
+    {% if payment.state in ('starting', 'pending', 'uncertain') %}
+        <p role="status">Waiting for Paynow to confirm this payment. The collection ticket appears after confirmation.</p>
+        {% if payment.browser_url %}<a class="btn btn-outline-primary" href="{{ payment.browser_url }}">Return to Paynow</a>{% endif %}
+        <form class="d-inline" method="post" id="check-payment">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-primary" type="submit">Check payment status</button>
+        </form>
+    {% else %}
+        <p role="status">Payment status: {{ payment.state|title }}.</p>
+        {% if payment.state in ('cancelled', 'failed') %}
+        <form class="d-inline" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-outline-primary" type="submit" name="action" value="retry">Return to checkout</button>
+        </form>
+        {% endif %}
+        <a class="btn btn-primary" href="{{ url_for('menu') }}">Back to menu</a>
+    {% endif %}
+</div>
+{% endblock %}
+{% block extra_js %}
+{% if request.args.get('returned') == '1' %}
+<script>
+    document.getElementById('check-payment')?.requestSubmit();
+</script>
+{% endif %}
+{% endblock %}
