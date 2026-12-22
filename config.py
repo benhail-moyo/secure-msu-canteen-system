@@ -52,7 +52,7 @@ def load_local_paynow_config(app):
         raise RuntimeError("Could not read instance/paynow.json. Check that it contains valid JSON.") from None
     if not isinstance(settings, dict):
         raise RuntimeError("instance/paynow.json must contain a JSON object.")
-    for key in ("PAYNOW_INTEGRATION_ID", "PAYNOW_INTEGRATION_KEY", "PAYNOW_MERCHANT_EMAIL", "PAYNOW_PUBLIC_URL"):
+    for key in ("PAYMENT_MODE", "PAYNOW_INTEGRATION_ID", "PAYNOW_INTEGRATION_KEY", "PAYNOW_MERCHANT_EMAIL", "PAYNOW_PUBLIC_URL"):
         if key in settings and key not in os.environ:
             if not isinstance(settings[key], str):
                 raise RuntimeError(f"{key} must be a JSON string.")
@@ -73,6 +73,7 @@ class Config:
     ITEMS_PER_PAGE = 12
     MAX_ORDER_ITEMS = 20
 
+    PAYMENT_MODE = os.environ.get("PAYMENT_MODE", "paynow")
     PAYNOW_INTEGRATION_ID = os.environ.get("PAYNOW_INTEGRATION_ID")
     PAYNOW_INTEGRATION_KEY = os.environ.get("PAYNOW_INTEGRATION_KEY")
     PAYNOW_MERCHANT_EMAIL = os.environ.get("PAYNOW_MERCHANT_EMAIL")

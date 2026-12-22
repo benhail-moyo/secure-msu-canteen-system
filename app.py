@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from datetime import datetime, time, timedelta
 from threading import Thread
 from account_access import PRIVILEGED, STAFF_ROLES, configure_session_key, privileged_login, register_access, require_csrf
+from payment_demo import demo, begin_demo, METHODS
 from payments import paynow, configured as paynow_configured, register_payment, PaynowError, PaynowRejected
 from time import sleep
 from zoneinfo import ZoneInfo
@@ -114,6 +115,13 @@ def create_app(config_name=None):
             return None
 
     register_routes(app)
+    if app.config["PAYMENT_MODE"] not in ("paynow", "simulation"):
+        raise RuntimeError("PAYMENT_MODE must be paynow or simulation")
+    if app.config["PAYMENT_MODE"] == "simulation":
+        if config_name not in ("development", "default", "testing"):
+            raise RuntimeError("Payment simulation is restricted to development and testing")
+        app.register_blueprint(demo)
+    app.jinja_env.globals["demo_methods"] = METHODS if "demo" in app.blueprints else {}
     app.register_blueprint(paynow)
     app.jinja_env.globals["paynow_configured"] = paynow_configured
     register_access(app)
@@ -459,7 +467,7 @@ def register_routes(app):
                     f"{quantity}."
                 )
 
-    def start_paynow_checkout(student):
+    def start_checkout(student):
         checkout_token = session.get("checkout_csrf")
         if not checkout_token:
             raise ValueError("Checkout session expired. Please try again.")
@@ -470,7 +478,7 @@ def register_routes(app):
         active = PaynowPayment.query.filter_by(open_student_id=student.id).first()
         if active:
             return redirect(url_for("paynow.status", reference=active.reference), code=303)
-        if not paynow_configured():
+        if "demo" not in app.blueprints and not paynow_configured():
             flash("Paynow sandbox checkout is unavailable. Please try again later.", "warning")
             return redirect(url_for("checkout"), code=303)
         cart_data = session.get("cart", {})
@@ -481,6 +489,8 @@ def register_routes(app):
         ):
             raise ValueError("Cart changed or contains unavailable items")
         ensure_daily_meal_limit(student, cart_data, "USD")
+        if "demo" in app.blueprints:
+            return begin_demo(student, cart_data)
         order_number = generate_order_number()
         total = ZERO_MONEY
 
@@ -726,7 +736,7 @@ def register_routes(app):
                         session.pop("2fa_purpose", None)
                         session.pop("pending_order_cart", None)
                         try:
-                            return start_paynow_checkout(student)
+                            return start_checkout(student)
                         except ValueError as exc:
                             flash(str(exc), "danger")
                             return redirect(url_for("checkout"))
@@ -1804,7 +1814,7 @@ def register_routes(app):
                 flash("Checkout session expired. Please try again.", "danger")
                 return redirect(url_for("checkout"))
             currency = "USD"
-            if not paynow_configured():
+            if "demo" not in app.blueprints and not paynow_configured():
                 flash("Paynow sandbox checkout is unavailable.", "warning")
                 return redirect(url_for("checkout"))
             try:
@@ -1812,6 +1822,12 @@ def register_routes(app):
             except ValueError as exc:
                 flash(str(exc), "danger")
                 return redirect(url_for("checkout"))
+            if "demo" in app.blueprints:
+                method = request.form.get("method")
+                if method not in METHODS:
+                    flash("Choose a payment method.", "warning")
+                    return redirect(url_for("checkout"))
+                session["demo_method"] = method
             if total > HIGH_VALUE_ORDER_LIMIT:
                 if not start_2fa(
                     current_user,
@@ -1825,7 +1841,7 @@ def register_routes(app):
                 return redirect(url_for("verify_2fa"))
 
             try:
-                return start_paynow_checkout(current_user)
+                return start_checkout(current_user)
             except ValueError as exc:
                 flash(str(exc), "danger")
                 return redirect(url_for("checkout"))

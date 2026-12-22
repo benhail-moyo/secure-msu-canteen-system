@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Payment simulation - MSU Canteen{% endblock %}
+{% block content %}
+<div class="container py-5" style="max-width: 620px">
+    <div class="card card-body p-4">
+        <p class="small text-muted">MSU Canteen &middot; Local simulation &middot; No real charges</p>
+        <h1 class="h3"><i class="fas fa-{{ method[1] }} text-primary me-2" aria-hidden="true"></i>{{ method[0] }}</h1>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 my-3">
+            <strong class="fs-4">USD {{ payment.amount }}</strong>
+            <span class="text-muted">{{ payment.reference }}</span>
+        </div>
+        {% if payment.state == 'pending' %}
+        <div class="border rounded-3 p-3 mb-3">
+            {% if payment.method == 'ecocash' %}
+            <h2 class="h5">EcoCash approval request</h2>
+            <p>Test wallet &middot; 077 111 1111</p>
+            <p class="mb-0">In a real payment you would approve the prompt on your phone. No prompt was sent.</p>
+            {% elif payment.method == 'innbucks' %}
+            <h2 class="h5">InnBucks demo payment code</h2>
+            <p class="fs-3 fw-bold font-monospace">DEMO-{{ payment.code }}</p>
+            <p class="mb-0">Normally you would use a payment code in InnBucks. This sample code only works in this demonstration.</p>
+            {% else %}
+            <h2 class="h5">Bank approval</h2>
+            <p>Test card &middot; &bull;&bull;&bull;&bull; 4242</p>
+            <p class="mb-0">Simulate your bank's approval below. No card details or verification codes are needed.</p>
+            {% endif %}
+        </div>
+        <form method="post" class="d-grid gap-2">
+            <input type="hidden" name="csrf_token" value="{{ payment.csrf }}">
+            <p class="mb-1">Awaiting approval &middot; Demo expires after 5 minutes</p>
+            <button class="btn btn-primary" name="outcome" value="paid">Simulate approval &middot; USD {{ payment.amount }}</button>
+            <button class="btn btn-outline-danger" name="outcome" value="failed">Simulate decline</button>
+            <button class="btn btn-link" name="outcome" value="cancelled">Cancel payment</button>
+        </form>
+        {% elif payment.state == 'paid' %}
+        <div role="status" class="alert alert-success">Simulated payment successful</div>
+        <h2>Demo ticket #{{ payment.code }}</h2>
+        <p>For demonstration only. This ticket cannot be used to collect food.</p>
+        <a class="btn btn-primary" href="{{ url_for('menu') }}">Back to menu</a>
+        {% else %}
+        <p role="status" class="alert alert-warning">{{ {'failed':'Payment declined.', 'cancelled':'Payment cancelled.', 'expired':'Payment expired.', 'changed':'Your cart changed.'}[payment.state] }} No charge was made.</p>
+        <a class="btn btn-primary" href="{{ url_for('checkout') }}">Return to checkout</a>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

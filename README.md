@@ -47,6 +47,16 @@ In [pgAdmin 4](https://www.pgadmin.org/docs/pgadmin4/latest/), right-click **Ser
 
 Click **Save**, then expand **Databases → canteen → Schemas → public → Tables**. Right-click a table such as **orders** and choose **View/Edit Data → First 100 Rows** to browse its records. [pgAdmin connection settings](https://www.pgadmin.org/docs/pgadmin4/latest/server_dialog.html)
 
+## Local payment simulator
+
+For a development demonstration without merchant credentials, add `"PAYMENT_MODE": "simulation"` to the JSON object in `instance/paynow.json` or set the environment variable `PAYMENT_MODE=simulation`. Restart the app. Environment variables take precedence. Production rejects simulation mode.
+
+Sign in as a student or visitor, add a meal and open checkout. Choose EcoCash, InnBucks or bank card. The next screen simulates a wallet prompt, a payment code or bank approval. Select approval, decline or cancellation. Each attempt expires after five minutes. Existing high-value order email verification still applies.
+
+Approval clears the cart and shows a session-only, non-redeemable demo ticket. Declines and cancellations keep the cart for retry. The simulator never contacts a payment provider, collects payment credentials, records sales or sends orders to the kitchen. It does not reproduce the provider's exact screens or network timing.
+
+Set `PAYMENT_MODE` to `paynow` (the default), configure the integration below and restart to use hosted checkout. The merchant portal controls which methods are offered there. Run `python -m unittest test_payment_demo` for isolated simulation checks.
+
 ## Paynow sandbox checkout
 
 Create a **USD Paynow merchant integration in test mode**. Paynow controls test mode in the merchant portal. Use the test integration credentials and the email address of the merchant who created that integration. [Paynow test mode](https://developers.paynow.co.zw/docs/paynow/test_mode/)
