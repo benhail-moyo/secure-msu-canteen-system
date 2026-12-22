@@ -20,7 +20,7 @@ $env:PGPASSFILE = (Resolve-Path 'instance/postgres/canteen.pgpass').Path
 
 Use the port of your PostgreSQL server. The existing local canteen setup uses **5433**. Create the password file locally using the [PostgreSQL password file format](https://www.postgresql.org/docs/current/libpq-pgpass.html), or use credentials supplied by your deployment environment. Keep credentials out of Git.
 
-Start the app with `.\run-app.bat` and open [the local canteen menu](http://127.0.0.1:5000/menu). On the existing local setup, the launcher uses the ignored `instance/start-postgres.bat` to start PostgreSQL if needed and the app reads `instance/postgres.url` when `DATABASE_URL` is unset. Those local files are created during setup and are absent from fresh clones. If neither connection setting is supplied, the app uses SQLite.
+Start the app with `python app.py` in Git Bash or `.\run-app.bat` in PowerShell, then open [the local canteen menu](http://127.0.0.1:5000/menu). For the existing Windows setup, `app.py` starts local PostgreSQL through `instance/start-postgres.bat` and reads `instance/postgres.url` when `DATABASE_URL` is unset. Those ignored local files are created during setup and are absent from fresh clones. If neither connection setting is supplied, the app uses SQLite.
 
 ## Move an existing SQLite database to PostgreSQL
 

@@ -6,7 +6,7 @@ from flask_mail import Mail, Message
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import Float, MetaData, String, cast, extract, func, inspect, or_, text
 from sqlalchemy.schema import CreateIndex, CreateTable
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from datetime import datetime, time, timedelta
 from threading import Thread
 from account_access import PRIVILEGED, STAFF_ROLES, configure_session_key, privileged_login, register_access, require_csrf
@@ -17,9 +17,11 @@ from werkzeug.serving import is_running_from_reloader
 import hmac
 from hashlib import sha256
 import os
+from pathlib import Path
 import random
 import secrets
 import string
+import subprocess
 
 from config import config
 from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken, CollectionWindow, PaynowPayment, StaffAuditEvent
@@ -2048,8 +2050,28 @@ def run_collection_notifications(app):
         sleep(30)
 
 
+def start_local_postgres():
+    root = Path(__file__).resolve().parent
+    launcher = root / "instance" / "start-postgres.bat"
+    if (os.name != "nt" or os.environ.get("DATABASE_URL") or
+            not (launcher.parent / "postgres.url").is_file() or not launcher.is_file()):
+        return
+    subprocess.run(
+        ["cmd.exe", "/d", "/c", "call", str(launcher.relative_to(root))],
+        cwd=root, check=True, timeout=45,
+    )
+
+
 if __name__ == "__main__":
-    app = create_app()
+    if not is_running_from_reloader():
+        try:
+            start_local_postgres()
+        except (OSError, subprocess.SubprocessError):
+            raise SystemExit("Could not start local PostgreSQL. Check instance/postgres/server.log.") from None
+    try:
+        app = create_app()
+    except OperationalError:
+        raise SystemExit("Could not connect to the configured database. Check that it is running and verify your database settings.") from None
     if is_running_from_reloader():
         Thread(target=run_collection_notifications, args=(app,), daemon=True).start()
     app.run(host="0.0.0.0", port=5000)
