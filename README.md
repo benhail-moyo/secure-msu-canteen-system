@@ -59,7 +59,7 @@ Set `PAYMENT_MODE` to `paynow` (the default), configure the integration below an
 
 ## Paynow sandbox checkout
 
-Hosted Paynow checkout is the default. Set `"PAYMENT_MODE": "paynow"` in `instance/paynow.json` if switching from the simulator. With a public Paynow URL configured, `python app.py` in development listens on `127.0.0.1:5000` with debugging and automatic reload disabled. Forward the HTTPS tunnel to this address and open the canteen through the same public URL before signing in. Restart after configuration changes. Keep the JSON file private.
+Development checkout defaults to Paynow EcoCash Express with official test numbers. Hosted checkout remains available and is the only option in production. Set `"PAYMENT_MODE": "paynow"` in `instance/paynow.json` if switching from the simulator. With a public Paynow URL configured, `python app.py` in development listens on `127.0.0.1:5000` with debugging and automatic reload disabled. Forward the HTTPS tunnel to this address and open the canteen through the same public URL before signing in. Restart after configuration changes. Keep the JSON file private.
 
 Create a **USD Paynow merchant integration in test mode**. Paynow controls test mode in the merchant portal. Use the test integration credentials and the email address of the merchant who created that integration. [Paynow test mode](https://developers.paynow.co.zw/docs/paynow/test_mode/)
 
@@ -74,7 +74,13 @@ For local development, you can also store the four settings below as JSON string
 | `PAYNOW_MERCHANT_EMAIL` | Email for the test integration's merchant |
 | `PAYNOW_PUBLIC_URL` | Public HTTPS origin of the canteen app |
 
-1. Sign in as a student or visitor, add a meal, and choose **Continue to Paynow**.
+For EcoCash in development, confirm the integration is in test mode, select the desired [Paynow test number](https://developers.paynow.co.zw/docs/paynow/test_mode/) and press **Pay with Paynow**. The server submits a signed Express request and verifies status before issuing a ticket. Automatic checks stop after 12 attempts. Use **Check payment status** to continue. Test orders in the normal database count toward sales and meal limits. Use an isolated database for demonstrations. InnBucks Express is unavailable in test mode.
+
+If an unpaid hosted checkout blocks testing, close its Paynow tab and choose **Switch to EcoCash checkout** on the payment status page. This only releases a hosted attempt that Paynow confirms is still Created. It does not cancel the earlier transaction with Paynow. Do not complete both attempts.
+
+For hosted checkout:
+
+1. Sign in as a student or visitor, add a meal, select hosted checkout and choose **Pay with Paynow**.
 2. On the hosted page, sign in as the sandbox merchant and choose **TESTING: Faked Success**. Use a separate checkout to try cancellation.
 3. Return to the canteen or use **Check payment status** from **My Orders**. The app issues one ticket after a verified Paynow response confirms the payment, order reference, and amount.
 

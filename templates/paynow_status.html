@@ -6,10 +6,14 @@
     <p>Order {{ payment.order.order_number }} · USD {{ "%.2f"|format(payment.order.total_amount) }}</p>
     {% if payment.state in ('starting', 'pending', 'uncertain') %}
         <p role="status">Waiting for Paynow to confirm this payment. The collection ticket appears after confirmation.</p>
-        {% if payment.browser_url %}<a class="btn btn-outline-primary" href="{{ payment.browser_url }}">Return to Paynow</a>{% endif %}
+        {% if payment.browser_url and payment.open_student_id %}<a class="btn btn-outline-primary" href="{{ payment.browser_url }}">Return to Paynow</a>{% endif %}
         <form class="d-inline" method="post" id="check-payment">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="btn btn-primary" type="submit">Check payment status</button>
+            {% if config.EXPRESS_TEST and payment.browser_url and payment.open_student_id %}
+            <button class="btn btn-outline-primary" name="action" value="switch">Switch to EcoCash checkout</button>
+            <p class="small text-muted mt-2">Switch only if you have not paid. Leave the old hosted checkout closed.</p>
+            {% endif %}
         </form>
     {% else %}
         <p role="status">Payment status: {{ payment.state|title }}.</p>
@@ -24,7 +28,17 @@
 </div>
 {% endblock %}
 {% block extra_js %}
-{% if request.args.get('returned') == '1' %}
+{% if payment.state == 'pending' and payment.poll_url and not payment.browser_url %}
+<script>
+    const statusUrl = new URL(window.location.href);
+    const checks = Number(statusUrl.searchParams.get('checks') || 0);
+    if (checks < 12) {
+        const form = document.getElementById('check-payment');
+        form.action = '?checks=' + (checks + 1);
+        setTimeout(() => form.requestSubmit(), 4000);
+    }
+</script>
+{% elif request.args.get('returned') == '1' %}
 <script>
     document.getElementById('check-payment')?.requestSubmit();
 </script>

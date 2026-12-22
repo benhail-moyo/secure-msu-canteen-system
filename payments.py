@@ -16,6 +16,12 @@ from models import Order, PaynowPayment, db
 paynow = Blueprint("paynow", __name__, url_prefix="/payments/paynow")
 PROVIDER = "https://www.paynow.co.zw"
 PAID_STATES = {"paid", "awaiting delivery", "delivered"}
+ECOCASH_TEST_NUMBERS = {
+    "0771111111": "Success in 5 seconds",
+    "0772222222": "Success in 30 seconds",
+    "0773333333": "Cancelled by customer",
+    "0774444444": "Insufficient balance",
+}
 ACTIVE_STATES = {"starting", "pending", "uncertain"}
 
 
@@ -75,7 +81,7 @@ def exchange(url, fields=(), signed=False):
         raise PaynowError("Paynow is temporarily unavailable.") from exc
 
 
-def register_payment(payment):
+def register_payment(payment, phone=None):
     settings = current_app.config
     base = settings["PAYNOW_PUBLIC_URL"]
     fields = [
@@ -89,19 +95,25 @@ def register_payment(payment):
         ("merchanttrace", payment.reference),
         ("status", "Message"),
     ]
-    reply = exchange(PROVIDER + "/interface/initiatetransaction", fields, signed=True)
+    endpoint = "/interface/initiatetransaction"
+    if phone:
+        if not settings.get("EXPRESS_TEST") or phone not in ECOCASH_TEST_NUMBERS:
+            raise PaynowRejected("Invalid EcoCash test number.")
+        fields[-1:-1] = [("method", "ecocash"), ("phone", phone)]
+        endpoint = "/interface/remotetransaction"
+    reply = exchange(PROVIDER + endpoint, fields, signed=True)
     if {key.lower(): value for key, value in reply}.get("status", "").lower() == "error":
         raise PaynowRejected("Paynow declined to start the payment.")
     values = verified_fields(reply)
     if values.get("status", "").lower() != "ok":
         raise PaynowError("Unexpected Paynow initiation status.")
-    browser_url = provider_url(values.get("browserurl", ""))
+    browser_url = None if phone else provider_url(values.get("browserurl", ""))
     poll_url = provider_url(values.get("pollurl", ""))
     PaynowPayment.query.filter_by(order_id=payment.order_id, state="starting").update(
         {"browser_url": browser_url, "poll_url": poll_url, "state": "pending"}, synchronize_session=False
     )
     db.session.commit()
-    return browser_url
+    return browser_url or url_for("paynow.status", reference=payment.reference)
 
 
 def reconcile(payment, fallback_poll_url=None):
@@ -137,7 +149,7 @@ def reconcile(payment, fallback_poll_url=None):
         raise PaynowError("Paynow payment details did not match the order.")
     poll_url = provider_url(values.get("pollurl") or poll_url or "")
     state = values.get("status", "").lower()
-    if state not in PAID_STATES | {"created", "sent", "cancelled", "refunded", "disputed"}:
+    if state not in PAID_STATES | {"created", "sent", "cancelled", "failed", "refunded", "disputed"}:
         raise PaynowError("Unknown Paynow payment status.")
 
     # Take a write lock before reading the current state, including on SQLite.
@@ -160,8 +172,8 @@ def reconcile(payment, fallback_poll_url=None):
             order.ticket_code = secrets.token_hex(8).upper()
         if order.status == "awaiting_payment":
             order.status = "pending"
-    elif state in {"cancelled", "refunded", "disputed"} and payment.state != "refunded":
-        if state != "cancelled" or payment.state in ACTIVE_STATES:
+    elif state in {"cancelled", "failed", "refunded", "disputed"} and payment.state != "refunded":
+        if state not in {"cancelled", "failed"} or payment.state in ACTIVE_STATES:
             payment.state = state
             payment.open_student_id = None
             if not order.collected_at and state != "disputed":
@@ -169,6 +181,7 @@ def reconcile(payment, fallback_poll_url=None):
     elif state in {"created", "sent"} and payment.state in ACTIVE_STATES:
         payment.state = "pending"
     db.session.commit()
+    return state
 
 
 @paynow.route("/<reference>", methods=["GET", "POST"])
@@ -190,10 +203,23 @@ def status(reference):
             return redirect(url_for("checkout"), code=303)
         if configured():
             try:
-                reconcile(payment)
+                state = reconcile(payment)
+                if (request.form.get("action") == "switch" and current_app.config.get("EXPRESS_TEST")
+                        and state == "created" and payment.browser_url):
+                    # Keep tracking the hosted attempt. Only Paynow can cancel it.
+                    released = PaynowPayment.query.filter_by(
+                        order_id=payment.order_id, state="pending", open_student_id=current_user.id
+                    ).update({"open_student_id": None})
+                    db.session.commit()
+                    if released:
+                        if not session.get("cart"):
+                            session["cart"] = {str(i.menu_item_id): i.quantity for i in payment.order.items}
+                        session.pop("checkout_csrf", None)
+                        return redirect(url_for("checkout"), code=303)
             except PaynowError:
                 flash("Payment confirmation is unavailable. Check again shortly.", "warning")
-        return redirect(url_for("paynow.status", reference=reference), code=303)
+        checks = request.args.get("checks", type=int)
+        return redirect(url_for("paynow.status", reference=reference, checks=checks), code=303)
     if payment.state == "paid":
         return redirect(url_for("order_confirmation", order_id=payment.order_id))
     token = session.setdefault("paynow_status_csrf", secrets.token_urlsafe(32))

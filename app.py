@@ -11,7 +11,7 @@ from datetime import datetime, time, timedelta
 from threading import Thread
 from account_access import PRIVILEGED, STAFF_ROLES, configure_session_key, privileged_login, register_access, require_csrf
 from payment_demo import demo, begin_demo, METHODS
-from payments import paynow, configured as paynow_configured, register_payment, PaynowError, PaynowRejected
+from payments import ECOCASH_TEST_NUMBERS, paynow, configured as paynow_configured, register_payment, PaynowError, PaynowRejected
 from time import sleep
 from zoneinfo import ZoneInfo
 from werkzeug.serving import is_running_from_reloader
@@ -122,6 +122,8 @@ def create_app(config_name=None):
             raise RuntimeError("Payment simulation is restricted to development and testing")
         app.register_blueprint(demo)
     app.jinja_env.globals["demo_methods"] = METHODS if "demo" in app.blueprints else {}
+    app.config["EXPRESS_TEST"] = config_name in ("development", "default", "testing") and "demo" not in app.blueprints
+    app.jinja_env.globals["ecocash_numbers"] = ECOCASH_TEST_NUMBERS
     app.register_blueprint(paynow)
     app.jinja_env.globals["paynow_configured"] = paynow_configured
     register_access(app)
@@ -533,7 +535,7 @@ def register_routes(app):
                 return redirect(url_for("paynow.status", reference=active.reference), code=303)
             raise
         try:
-            destination = register_payment(payment)
+            destination = register_payment(payment, session.pop("express_phone", None))
         except PaynowRejected:
             changed = PaynowPayment.query.filter_by(order_id=order.id, state="starting").update(
                 {"state": "failed", "open_student_id": None}, synchronize_session=False
@@ -1822,6 +1824,14 @@ def register_routes(app):
             except ValueError as exc:
                 flash(str(exc), "danger")
                 return redirect(url_for("checkout"))
+            session.pop("express_phone", None)
+            if app.config["EXPRESS_TEST"]:
+                choice = request.form.get("payment_option")
+                if choice in ECOCASH_TEST_NUMBERS:
+                    session["express_phone"] = choice
+                elif choice != "hosted":
+                    flash("Select a Paynow payment option.", "warning")
+                    return redirect(url_for("checkout"))
             if "demo" in app.blueprints:
                 method = request.form.get("method")
                 if method not in METHODS:
