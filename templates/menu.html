@@ -11,6 +11,7 @@
         {% endif %}
     </div>
     <form action="{{ url_for('menu') }}" method="get" class="menu-search mb-3" role="search">
+        {% if selected_category %}<input type="hidden" name="category" value="{{ selected_category }}">{% endif %}
         <label class="visually-hidden" for="menu-search">Search menu items</label>
         <div class="input-group">
             <span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span>
@@ -27,26 +28,16 @@
             {% endfor %}
         </div>
     </nav>
-    {% set pictured_meals = [
-        'chicken-stew', 'beef-sadza', 'rice-and-stew', 'sadza-and-beans',
-        'sadza-and-vegetables', 'rice-and-chicken', 'maputi', 'fried-chips',
-        'samosa', 'banana', 'tea', 'water', 'bean-stew', 'spaghetti-and-chicken',
-        'pepsi-assorted', 'msu-juice-assorted', 'coleslaw'
-    ] %}
+    {% if search_query or selected_category %}
+    <p class="mb-4">{{ items|length }} results <a class="ms-2" href="{{ url_for('menu') }}">Clear filters</a></p>
+    {% endif %}
+    <p id="add-error" class="alert alert-danger" role="alert" hidden></p>
     <div class="row g-4">
         {% for item in items %}
-        {% set meal_slug = item.name|trim|lower|replace(' ', '-') %}
-        {% if meal_slug == 'sadza-and-chicken-stew' %}
-            {% set meal_slug = 'chicken-stew' %}
-        {% endif %}
-        {% set thumbnail = meal_slug if meal_slug in pictured_meals else 'meal-placeholder' %}
-        {% set thumbnail_url = url_for('static', filename='cart-meals/' ~ thumbnail ~ '.webp') %}
         <div class="col-md-6 col-lg-4">
             <div class="card h-100 border-0 shadow menu-item-card">
-                <div class="card-body d-flex align-items-start gap-3">
-                    <img class="rounded flex-shrink-0 object-fit-cover" width="112" height="112"
-                         src="{{ item.image_url or thumbnail_url }}" alt=""
-                         {% if item.image_url %}data-menu-image-fallback="{{ thumbnail_url }}"{% endif %}>
+                {% include "_meal_photo.html" %}
+                <div class="card-body">
                     <div>
                         <h5 class="card-title mb-2">{{ item.name }}</h5>
                         <p class="card-text text-muted small">{{ item.description }}</p>
@@ -55,8 +46,8 @@
                 </div>
                 <div class="card-footer bg-white border-0">
                     <form action="{{ url_for('add_to_cart', item_id=item.id, category=selected_category or None, q=search_query or None) }}" method="post" class="d-flex gap-2">
-                        <input type="number" name="quantity" class="form-control" value="1" min="1" max="10" style="width: 70px;">
-                        <button type="submit" class="btn btn-primary flex-grow-1"><i class="fas fa-cart-plus me-1"></i> Add</button>
+                        <input type="number" name="quantity" aria-label="Quantity for {{ item.name }}" class="form-control" value="1" min="1" max="10" style="width: 70px;">
+                        <button type="submit" class="btn btn-primary flex-grow-1"><i class="fas fa-cart-plus me-1"></i> Add to cart</button>
                     </form>
                 </div>
             </div>
@@ -76,6 +67,7 @@
                 <h2 id="menu-cart-title" class="h6 mb-0">Your cart</h2>
                 <small class="text-muted"><span id="menu-cart-count">{{ cart_summary.count }}</span> items</small>
             </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary d-none d-md-block" id="cart-fold" aria-controls="menu-cart-content" aria-expanded="true">Minimize</button>
             <div class="menu-cart-mobile-header">
                 <button type="button" id="menu-cart-toggle" class="menu-cart-mobile-toggle" aria-expanded="false" aria-controls="menu-cart-content">
                     <span class="menu-cart-mobile-title">Your cart</span>
@@ -109,18 +101,6 @@
 {% endblock %}
 {% block extra_js %}
 <script>
-    document.querySelectorAll('img[data-menu-image-fallback]').forEach(function (photo) {
-        function useFallback() {
-            photo.src = photo.dataset.menuImageFallback;
-        }
-
-        if (photo.complete && photo.naturalWidth === 0) {
-            useFallback();
-        } else {
-            photo.addEventListener('error', useFallback, { once: true });
-        }
-    });
-
     (function () {
         const cartPanel = document.getElementById('menu-cart-popover');
         if (!cartPanel) return;
@@ -133,6 +113,8 @@
         const cartMessage = document.getElementById('menu-cart-message');
         const clearButtons = document.querySelectorAll('#menu-cart-clear, #menu-cart-clear-mobile');
         const toggleButton = document.getElementById('menu-cart-toggle');
+        const fold = document.getElementById('cart-fold');
+        fold.addEventListener('click', () => setCartExpanded(!cartExpanded));
         const smallCartScreen = window.matchMedia('(max-width: 767.98px)');
         let cartState = {{ cart_summary|tojson }};
         let cartRequestPending = false;
@@ -140,6 +122,8 @@
 
         function setCartExpanded(expanded) {
             cartExpanded = expanded;
+            fold.textContent = expanded ? 'Minimize' : 'View cart';
+            fold.setAttribute('aria-expanded', String(expanded));
             cartPanel.classList.toggle('is-expanded', expanded);
             toggleButton.setAttribute('aria-expanded', String(expanded));
         }
@@ -165,6 +149,7 @@
         }
 
         function renderCart(state) {
+            if (!cartState.items.length && state.items.length && !smallCartScreen.matches) setCartExpanded(true);
             cartState = state;
             cartList.replaceChildren();
             cartCount.textContent = String(state.count);
@@ -253,11 +238,14 @@
             form.addEventListener('submit', async function (event) {
                 event.preventDefault();
                 if (cartRequestPending) return;
+                const errorBox = document.getElementById('add-error');
+                errorBox.hidden = true;
                 try {
                     await sendCartRequest(form.action, new URLSearchParams(new FormData(form)));
                 } catch (error) {
-                    cartMessage.textContent = error.message || 'Unable to update your cart.';
-                    cartMessage.hidden = false;
+                    form.before(errorBox);
+                    errorBox.textContent = error.message || 'Unable to update your cart.';
+                    errorBox.hidden = false;
                 }
             });
         });

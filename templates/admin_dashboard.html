@@ -1,17 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Admin Dashboard - MSU Canteen{% endblock %}
 {% block content %}
-<div class="container py-4">
+<div class="container py-4 dashboard">
 
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="dashboard-header mb-4">
         <div>
-            <h2 class="fw-bold mb-1"><i class="fas fa-user-shield text-primary me-2"></i>Admin Dashboard</h2>
-            <p class="text-muted mb-0">Welcome back, {{ current_user.email }}</p>
+            <h1 class="fw-bold mb-1"><i class="fas fa-user-shield text-primary me-2"></i>Admin Dashboard</h1>
+            <p class="text-muted mb-0">{{ current_user.email }}</p>
         </div>
-        <div class="d-flex gap-2">
-            <a href="{{ url_for('menu') }}" class="btn btn-primary">
-                <i class="fas fa-utensils me-2"></i>View Menu
-            </a>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="{{ url_for('access.invitations') }}" class="btn btn-primary">
+                <i class="fas fa-user-plus me-2"></i>Staff invitations</a>
             <form method="post" action="{{ url_for('logout') }}">
                 <input type="hidden" name="csrf_token" value="{{ access_csrf() }}">
                 <button type="submit" class="btn btn-outline-secondary"><i class="fas fa-sign-out-alt me-2"></i>Logout</button>
@@ -19,8 +18,8 @@
         </div>
     </div>
 
-    <div class="row g-4 mb-4">
-        <div class="col-sm-6 col-xl-3">
+    <div class="row g-3 mb-4 metrics">
+        <div class="col-6 col-xl-3">
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-body d-flex align-items-center gap-3">
                     <div class="rounded-circle bg-primary bg-opacity-10 p-3">
@@ -33,7 +32,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-sm-6 col-xl-3">
+        <div class="col-6 col-xl-3">
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-body d-flex align-items-center gap-3">
                     <div class="rounded-circle bg-success bg-opacity-10 p-3">
@@ -46,7 +45,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-sm-6 col-xl-3">
+        <div class="col-6 col-xl-3">
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-body d-flex align-items-center gap-3">
                     <div class="rounded-circle bg-warning bg-opacity-10 p-3">
@@ -59,7 +58,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-sm-6 col-xl-3">
+        <div class="col-6 col-xl-3">
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-body d-flex align-items-center gap-3">
                     <div class="rounded-circle bg-info bg-opacity-10 p-3">
@@ -106,7 +105,7 @@
 
     <section class="card card-body mt-4">
         <h2 class="h4">Admin accounts</h2>
-        <a class="btn btn-outline-primary align-self-start mb-3" href="{{ url_for('access.invitations') }}">Manage Manager and Cashier invitations</a>
+        <a class="btn btn-outline-primary align-self-start mb-3" href="{{ url_for('access.invitations') }}">Manage staff invitations</a>
         <div class="table-responsive">
             <table class="table">
                 <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Last sign-in (UTC)</th></tr></thead>

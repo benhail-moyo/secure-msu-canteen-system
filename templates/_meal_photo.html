@@ -1,0 +1,15 @@
+{% set pictured_meals = [
+    'chicken-stew', 'beef-sadza', 'rice-and-stew', 'sadza-and-beans',
+    'sadza-and-vegetables', 'rice-and-chicken', 'maputi', 'fried-chips',
+    'samosa', 'banana', 'tea', 'water', 'bean-stew', 'spaghetti-and-chicken',
+    'pepsi-assorted', 'msu-juice-assorted', 'coleslaw'
+] %}
+{% set meal_slug = item.name|trim|lower|replace(' ', '-') %}
+{% if meal_slug == 'sadza-and-chicken-stew' %}
+    {% set meal_slug = 'chicken-stew' %}
+{% endif %}
+{% set thumbnail = meal_slug if meal_slug in pictured_meals else 'meal-placeholder' %}
+{% set thumbnail_url = url_for('static', filename='cart-meals/' ~ thumbnail ~ '.webp') %}
+<img class="meal-photo" loading="lazy"
+     src="{{ item.image_url or thumbnail_url }}" alt=""
+     {% if item.image_url %}data-menu-image-fallback="{{ thumbnail_url }}"{% endif %}>

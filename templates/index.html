@@ -1,31 +1,24 @@
 {% extends "base.html" %}
 {% block title %}Home - MSU Canteen{% endblock %}
 {% block content %}
-<section class="hero-section bg-primary text-white py-5">
-    <div class="container">
-        <div class="row align-items-center">
-            <div class="col-lg-6">
-                <h1 class="display-4 fw-bold">Welcome to MSU Canteen</h1>
-                <p class="lead">Order your favorite meals conveniently from anywhere on campus</p>
-                <a href="{{ url_for('menu') }}" class="btn btn-light btn-lg"><i class="fas fa-utensils me-2"></i>Browse Menu</a>
-            </div>
-            <div class="col-lg-6 text-center"><i class="fas fa-school fa-10x opacity-50"></i></div>
+<section class="container pt-3">
+    <div class="campus-hero">
+        <div>
+            <p class="eyebrow">Midlands State University</p>
+            <h1>What's cooking?</h1>
+            <p>Choose your meal online and bring your ticket when your collection window opens.</p>
+            <a href="{{ url_for('menu') }}" class="btn btn-lg">Browse menu <i class="fas fa-arrow-right ms-2"></i></a>
+        </div>
+        <div class="meal-gallery" aria-hidden="true">
+            {% for dish in ['chicken-stew', 'rice-and-stew', 'samosa'] %}
+            <img src="{{ url_for('static', filename='cart-meals/' ~ dish ~ '.webp') }}" alt="">
+            {% endfor %}
         </div>
     </div>
 </section>
-<section class="py-5">
+<section class="pt-5">
     <div class="container">
-        <h2 class="text-center mb-4">Why Use MSU Canteen?</h2>
-        <div class="row g-4">
-            <div class="col-md-4"><div class="card h-100 border-0 shadow"><div class="card-body text-center"><i class="fas fa-mobile-alt fa-3x text-primary mb-3"></i><h4>Easy Ordering</h4><p>Order your meals from your phone or computer with just a few clicks</p></div></div></div>
-            <div class="col-md-4"><div class="card h-100 border-0 shadow"><div class="card-body text-center"><i class="fas fa-clock fa-3x text-primary mb-3"></i><h4>Save Time</h4><p>Skip the queue! Your order will be ready when you arrive</p></div></div></div>
-            <div class="col-md-4"><div class="card h-100 border-0 shadow"><div class="card-body text-center"><i class="fas fa-utensils fa-3x text-primary mb-3"></i><h4>Quality Food</h4><p>Fresh, hygienic meals prepared daily by our kitchen staff</p></div></div></div>
-        </div>
-    </div>
-</section>
-<section class="py-5 bg-light">
-    <div class="container">
-        <h2 class="text-center mb-4">Our Menu Categories</h2>
+        <h2 class="mb-4">Browse by category</h2>
         <div class="home-category-strip">
             {% for category in categories %}
             <a href="{{ url_for('menu', category=category.id) }}" class="home-category-link text-decoration-none">
@@ -37,13 +30,15 @@
         </div>
     </div>
 </section>
+{% if featured_items %}
 <section class="py-5">
     <div class="container">
-        <h2 class="text-center mb-4">Featured Items</h2>
+        <h2 class="mb-4">Featured meals</h2>
         <div class="row g-4">
             {% for item in featured_items %}
             <div class="col-md-6 col-lg-4">
                 <div class="card h-100 border-0 shadow">
+                    {% include "_meal_photo.html" %}
                     <div class="card-body">
                         <h5 class="card-title">{{ item.name }}</h5>
                         <p class="card-text text-muted">{{ item.description }}</p>
@@ -63,4 +58,5 @@
         <div class="text-center mt-4"><a href="{{ url_for('menu') }}" class="btn btn-outline-primary btn-lg">View Full Menu</a></div>
     </div>
 </section>
+{% endif %}
 {% endblock %}

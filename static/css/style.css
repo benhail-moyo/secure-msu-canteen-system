@@ -92,23 +92,6 @@ body[data-theme="dark"] .dropdown-item:hover {
     background-color: var(--panel-muted);
 }
 
-.btn-primary {
-    background-color: var(--msu-blue);
-    border-color: var(--msu-blue);
-}
-
-.btn-primary:hover {
-    background-color: #0004f8;
-    border-color: #0319d8;
-}
-
-.hero-section {
-    background: linear-gradient(135deg, var(--msu-blue) 0%, #0415ff 100%);
-    color: white;
-    padding: 80px 0;
-    margin-bottom: 40px;
-}
-
 .feature-card {
     transition: transform 0.3s ease, box-shadow 0.3s ease;
     border: none;
@@ -1034,22 +1017,176 @@ body[data-theme="dark"] .form-check-input:not(:checked) {
     }
 }
 
-
-/* This targets the navbar background specifically */
-.navbar.navbar-expand-lg {
-    background-color: #0118e9 !important; /* Your primary blue */
+/* Shared campus navigation and surfaces */
+body {
+    --msu-blue: #224fa6;
+    --primary-color: var(--msu-blue);
+    --ink: #102b50;
+    --accent: #204ea3;
+    --gold: #ffce61;
+    --card-border: #dde4ef;
+    --panel-muted: #f1f5fb;
+    --bs-primary-rgb: 32, 78, 163;
+    --bs-secondary-color: #54657a;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    color: #192e48;
+    background: #f5f7fb;
+    font-family: system-ui, sans-serif;
+    overflow-wrap: anywhere;
 }
-
-/* This makes sure the text and logo are readable on blue */
-.navbar .navbar-brand, 
+body[data-theme="dark"] {
+    --accent: #a9caff;
+    --bs-primary-rgb: 169, 202, 255;
+    --bs-secondary-color: #c1cede;
+    --body-muted-color: #c1cede;
+}
+main { flex: 1; }
+.skip-link:focus { padding: .75rem; background: var(--card-bg); }
+.navbar.navbar-expand-lg, .site-footer {
+    background: var(--ink) !important;
+    color: white;
+    padding-block: 1rem;
+}
+.navbar .navbar-brand, .navbar .nav-link { color: white !important; }
+.navbar-brand i, .site-footer h5 { color: var(--gold); }
 .navbar .nav-link {
-    color: white !important;
+    border-radius: .65rem;
+    padding: .6rem .85rem !important;
+    font-weight: 500;
+}
+.navbar .nav-link:is(:hover, [aria-current]) { background: #ffffff22; }
+.navbar .nav-link[aria-current] { color: var(--gold) !important; }
+.site-footer { margin-top: 2rem; padding-top: 2rem; }
+h1, h2, h3, h4, h5, .card-title {
+    font-weight: 700;
+    letter-spacing: -.025em;
+}
+main h1 { font-size: clamp(1.75rem, 4vw, 2.35rem); }
+main h2 { font-size: 1.55rem; }
+main .card {
+    --bs-card-spacer-x: 1.3rem;
+    --bs-card-spacer-y: 1.3rem;
+    --bs-card-cap-padding-x: 1.3rem;
+    --bs-card-cap-padding-y: 1rem;
+    --bs-card-border-radius: 1.1rem;
+    border-radius: 1.1rem;
+    box-shadow: 0 0 0 1px var(--card-border), 0 5px 18px #14274909 !important;
+}
+.card-footer.bg-white { border-radius: 0 0 1.1rem 1.1rem; }
+.btn, .form-control, .form-select, .input-group-text {
+    border-radius: .7rem;
+    padding: .65rem .95rem;
+}
+.btn { font-weight: 600; }
+.btn-sm { padding: .42rem .7rem; }
+.btn-primary, .btn-outline-primary {
+    --bs-btn-hover-bg: #153d85;
+    --bs-btn-hover-border-color: #153d85;
+    --bs-btn-active-bg: var(--msu-blue);
+    --bs-btn-active-border-color: var(--msu-blue);
+}
+.btn-primary { --bs-btn-bg: var(--msu-blue); --bs-btn-border-color: var(--msu-blue); }
+.btn-outline-primary { --bs-btn-color: var(--accent); --bs-btn-border-color: var(--accent); }
+.form-label { font-weight: 600; }
+main :focus-visible, .navbar :focus-visible {
+    outline: 3px solid #e59709 !important;
+    outline-offset: 3px;
+}
+.table { vertical-align: middle; font-variant-numeric: tabular-nums; }
+.table > :is(thead,tbody) > tr > * { padding: .9rem; }
+.table thead th { background: var(--panel-muted); font-size: .86rem; white-space: nowrap; }
+.msu-logo { width: min(100%, 175px); }
+
+/* Food browsing */
+.campus-hero {
+    display: grid;
+    grid-template-columns: 55% 45%;
+    background: linear-gradient(115deg, #112d55, #214b85);
+    color: white;
+    overflow: hidden;
+    border-radius: 1.6rem;
+}
+.campus-hero > div:first-child { padding: clamp(1.6rem, 5vw, 4.5rem); }
+.campus-hero .eyebrow {
+    color: var(--gold);
+    font-size: .78rem;
+    font-weight: 700;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+}
+.campus-hero h1 { font-size: clamp(2.4rem, 5vw, 4.7rem); line-height: 1.04; }
+.campus-hero p { max-width: 38ch; margin-block: 0 1.5rem; font-size: 1.1rem; }
+.campus-hero .btn { background: var(--gold); color: var(--ink); padding: .8rem 1.4rem; }
+.campus-hero .btn:hover { background: #ffe19e; }
+.meal-gallery {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: .35rem;
+    min-height: 0;
+}
+.meal-gallery img:first-child { grid-row: span 2; }
+.meal-gallery img { min-width: 0; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.meal-photo {
+    width: 100%;
+    aspect-ratio: 2 / 1;
+    object-fit: cover;
+    border-radius: 1.1rem 1.1rem 0 0;
+    background: var(--panel-muted);
+}
+.menu-category-group { gap: .55rem; }
+.menu-category-group.btn-group > .btn {
+    border-radius: 2rem !important;
+    margin: 0;
+    padding: .55rem 1.05rem;
+}
+.menu-category-group .btn:not(.active):not(:hover) {
+    background: var(--card-bg);
+    border-color: var(--card-border);
+}
+.menu-item-card .card-footer { padding-top: 0; }
+.menu-item-card input { padding-inline: .6rem; }
+@media (min-width: 768px) {
+    .menu-cart-popover:not(.is-expanded) .menu-cart-content { display: none; }
+    .menu-cart-popover:not(.is-expanded) { width: 16rem; }
 }
 
-/* Optional: Make the hamburger menu icon white for mobile */
-.navbar-toggler {
-    border-color: rgba(255, 255, 255, 0.5) !important;
+/* Role dashboards */
+.dashboard-header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    justify-content: space-between;
+    align-items: center;
+    border-left: .32rem solid var(--gold);
+    padding-left: 1rem;
 }
-.navbar-toggler-icon {
-    filter: invert(1);
+.dashboard .d-grid .btn {
+    display: flex;
+    align-items: center;
+    text-align: left;
+    color: var(--accent);
+    background: var(--panel-muted);
+    border-color: transparent;
+    padding: .95rem;
+}
+.dashboard .d-grid .btn::after { content: '\2192'; margin-left: auto; }
+.dashboard .d-grid .btn:hover { color: white; background: var(--msu-blue); }
+.dashboard .col-md-6 > .card { height: 100%; }
+.metrics h3 { font-variant-numeric: tabular-nums; }
+@media (max-width: 767.98px) {
+    .campus-hero { grid-template-columns: 1fr; }
+    .meal-gallery { grid-row: 1; height: 11rem; }
+    main .container.py-5 { padding-block: 1.25rem !important; }
+    main .card-body:is(.p-5, .p-4) { padding: 1.1rem !important; }
+    .metrics .card-body { flex-direction: column; align-items: start !important; gap: .45rem !important; padding: .9rem; }
+    .metrics .rounded-circle { padding: .65rem !important; }
+    .dashboard-header .btn { font-size: .9rem; padding-inline: .7rem; }
+    .site-footer { padding-bottom: 6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .category-card:hover { transform: none; }
 }
