@@ -23,7 +23,7 @@ import secrets
 import string
 import subprocess
 
-from config import config, load_local_mail_config
+from config import config, load_local_mail_config, load_local_paynow_config
 from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken, CollectionWindow, PaynowPayment, StaffAuditEvent
 from tickets import load_private_key, issue_ticket, verify_ticket_payload, expiry_for
 from collection import CLOSED_ORDER_STATES, collection_status, open_until, send_collection_reminders, ticket_problem
@@ -86,6 +86,7 @@ def create_app(config_name=None):
     app.config.from_object(config[config_name])
     if config_name in ("development", "default"):
         load_local_mail_config(app)
+        load_local_paynow_config(app)
     if config_name == "production" and len(app.secret_key or "") < 32:
         raise RuntimeError("Configure a unique SECRET_KEY for production")
     configure_session_key(app)

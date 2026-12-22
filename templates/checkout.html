@@ -21,14 +21,15 @@
                 <div class="card-body">
                     <h5 class="card-title">Payment</h5>
                     <hr>
+                    {% if paynow_configured() %}
                     <form id="payment-form" method="POST">
                         <input type="hidden" name="checkout_csrf" value="{{ checkout_csrf }}">
-                        <p>Paynow opens a secure checkout page for this USD sandbox payment. Use the Paynow test option to try the transaction without moving money.</p>
-                        <button type="submit" class="btn btn-primary btn-lg w-100" {% if not paynow_configured() %}disabled{% endif %}>Continue to Paynow</button>
-                        {% if not paynow_configured() %}
-                        <p class="text-muted mt-2 mb-0">Paynow sandbox checkout is currently unavailable.</p>
-                        {% endif %}
+                        <p>On Paynow’s checkout page, the test merchant can select the sandbox test payment option.</p>
+                        <button type="submit" class="btn btn-primary btn-lg w-100">Continue to Paynow</button>
                     </form>
+                    {% else %}
+                    <p role="status" class="alert alert-warning mb-0">Paynow sandbox setup is incomplete. The canteen operator needs to configure the test merchant credentials and a public HTTPS URL before checkout is available.</p>
+                    {% endif %}
                 </div>
             </div>
         </div>

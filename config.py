@@ -42,6 +42,24 @@ def load_local_mail_config(app):
     )
 
 
+def load_local_paynow_config(app):
+    path = Path(app.instance_path) / "paynow.json"
+    if not path.is_file():
+        return
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise RuntimeError("Could not read instance/paynow.json. Check that it contains valid JSON.") from None
+    if not isinstance(settings, dict):
+        raise RuntimeError("instance/paynow.json must contain a JSON object.")
+    for key in ("PAYNOW_INTEGRATION_ID", "PAYNOW_INTEGRATION_KEY", "PAYNOW_MERCHANT_EMAIL", "PAYNOW_PUBLIC_URL"):
+        if key in settings and key not in os.environ:
+            if not isinstance(settings[key], str):
+                raise RuntimeError(f"{key} must be a JSON string.")
+            app.config[key] = settings[key].strip()
+    app.config["PAYNOW_PUBLIC_URL"] = app.config["PAYNOW_PUBLIC_URL"].rstrip("/")
+
+
 class Config:
     """Base configuration class."""
 

@@ -53,6 +53,8 @@ Create a **USD Paynow merchant integration in test mode**. Paynow controls test 
 
 Set these variables before starting the app. The public URL must be an HTTPS origin that reaches the canteen app. Paynow posts updates to `/payments/paynow/result` on that origin.
 
+For local development, you can also store the four settings below as JSON string values in the Git-ignored `instance/paynow.json`. Restart the app after saving the file. Environment variables take precedence.
+
 | Variable | Purpose |
 | --- | --- |
 | `PAYNOW_INTEGRATION_ID` | Test integration ID |
