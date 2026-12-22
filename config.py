@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from sqlalchemy.engine import make_url
@@ -17,6 +18,28 @@ def configured_database_url():
         if local_config.is_file():
             value = local_config.read_text(encoding="utf-8").strip()
     return database_url(value or "sqlite:///canteen.db")
+
+
+def load_local_mail_config(app):
+    """Load optional SMTP settings for local development."""
+    path = Path(app.instance_path) / "mail.json"
+    if not path.is_file():
+        return
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise RuntimeError("Could not read instance/mail.json. Check that it contains valid JSON.") from None
+    if not isinstance(settings, dict):
+        raise RuntimeError("instance/mail.json must contain a JSON object.")
+    keys = ("MAIL_SERVER", "MAIL_PORT", "MAIL_USE_TLS", "MAIL_USE_SSL",
+            "MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_DEFAULT_SENDER")
+    for key in keys:
+        if key in settings and key not in os.environ:
+            app.config[key] = settings[key]
+    app.config["MAIL_DEFAULT_SENDER"] = (
+        os.environ.get("MAIL_DEFAULT_SENDER") or settings.get("MAIL_DEFAULT_SENDER")
+        or app.config["MAIL_USERNAME"]
+    )
 
 
 class Config:

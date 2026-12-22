@@ -70,6 +70,17 @@ If initiation times out, use **Check payment status** before attempting another 
 
 Configure `MAIL_USERNAME`, `MAIL_PASSWORD`, and the SMTP settings for email verification. Set `ACCOUNT_PUBLIC_URL` to the HTTPS canteen origin when sharing invitations from a deployed app. Configure a unique `SECRET_KEY` of at least 32 characters in production.
 
+For local development, save your SMTP settings in `instance/mail.json` and restart the app. Git ignores this file. Environment variables take precedence, and deployed apps should supply credentials through their environment.
+
+```json
+{
+  "MAIL_USERNAME": "your-sender@gmail.com",
+  "MAIL_PASSWORD": "your-google-app-password"
+}
+```
+
+The defaults use Gmail SMTP on port 587 with STARTTLS. For Gmail, create an App Password for the sender account after enabling 2-Step Verification. [Google App Password instructions](https://support.google.com/mail/answer/185833?hl=en)
+
 MSU IT provisions an individual Admin or replaces their key with the command below. Existing accounts created with shared keys require provisioning again. The command prompts for the key without displaying it.
 
 ```powershell
