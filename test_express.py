@@ -74,3 +74,32 @@ class ExpressTest(unittest.TestCase):
         self.assertIn(b"0771111111", response.data)
         self.assertIsNone(payment.open_student_id)
         self.assertIsNone(payment.order.ticket_code)
+
+    @patch("payments.exchange")
+    def test_current_cart_with_earlier_hosted_payment(self, exchange):
+        exchange.return_value = self.signed(status="Ok", pollurl="https://www.paynow.co.zw/poll",
+                                            browserurl="https://www.paynow.co.zw/pay")
+        self.checkout("hosted")
+        old = PaynowPayment.query.one()
+        with self.client.session_transaction() as s:
+            s["cart"] = {str(old.order.items[0].menu_item_id): 2}
+        page = self.client.get("/checkout")
+        self.assertIn(b"x2", page.data)
+        self.assertIn(b"Review earlier payment", page.data)
+        with self.client.session_transaction() as s:
+            self.token = s["checkout_csrf"]
+        self.checkout("0771111111")
+        self.assertEqual(exchange.call_count, 1)
+        data = dict(checkout_csrf=self.token, payment_option="0771111111", replace_hosted=old.reference)
+        def status(state):
+            return self.signed(status=state, reference=old.reference, paynowreference="old",
+                               amount=str(old.order.total_amount))
+        exchange.return_value = status("Sent")
+        self.client.post("/checkout", data=data)
+        self.assertEqual(PaynowPayment.query.count(), 1)
+        exchange.side_effect = [status("Created"), self.signed(status="Ok", pollurl="https://www.paynow.co.zw/new")]
+        self.client.post("/checkout", data=data)
+        new = PaynowPayment.query.filter(PaynowPayment.open_student_id.isnot(None)).one()
+        self.assertEqual(new.order.items[0].quantity, 2)
+        self.assertEqual(new.order.total_amount, 2 * old.order.total_amount)
+        self.assertIsNone(old.open_student_id)

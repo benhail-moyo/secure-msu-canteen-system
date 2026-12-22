@@ -11,7 +11,7 @@ from datetime import datetime, time, timedelta
 from threading import Thread
 from account_access import PRIVILEGED, STAFF_ROLES, configure_session_key, privileged_login, register_access, require_csrf
 from payment_demo import demo, begin_demo, METHODS
-from payments import ECOCASH_TEST_NUMBERS, paynow, configured as paynow_configured, register_payment, PaynowError, PaynowRejected
+from payments import reconcile, release_hosted, ECOCASH_TEST_NUMBERS, paynow, configured as paynow_configured, register_payment, PaynowError, PaynowRejected
 from time import sleep
 from zoneinfo import ZoneInfo
 from werkzeug.serving import is_running_from_reloader
@@ -1788,10 +1788,9 @@ def register_routes(app):
             return redirect_user_by_role(current_user)
 
         active = PaynowPayment.query.filter_by(open_student_id=current_user.id).first()
-        if active:
-            return redirect(url_for("paynow.status", reference=active.reference), code=303)
-
         cart_data = session.get("cart", {})
+        if active and not cart_data:
+            return redirect(url_for("paynow.status", reference=active.reference), code=303)
 
         if not cart_data:
             flash("Your cart is empty.", "warning")
@@ -1838,6 +1837,16 @@ def register_routes(app):
                     flash("Choose a payment method.", "warning")
                     return redirect(url_for("checkout"))
                 session["demo_method"] = method
+            if active:
+                if (not session.get("express_phone") or not active.browser_url
+                        or request.form.get("replace_hosted") != active.reference):
+                    return redirect(url_for("paynow.status", reference=active.reference), code=303)
+                try:
+                    if not release_hosted(active, reconcile(active)):
+                        return redirect(url_for("paynow.status", reference=active.reference), code=303)
+                except PaynowError:
+                    flash("Could not verify the earlier payment. No new payment was started.", "warning")
+                    return redirect(url_for("checkout"))
             if total > HIGH_VALUE_ORDER_LIMIT:
                 if not start_2fa(
                     current_user,
@@ -1857,7 +1866,7 @@ def register_routes(app):
                 return redirect(url_for("checkout"))
 
         session.setdefault("checkout_csrf", secrets.token_urlsafe(32))
-        return render_template("checkout.html", order_items=order_items, total=total, checkout_csrf=session["checkout_csrf"])
+        return render_template("checkout.html", active=active, order_items=order_items, total=total, checkout_csrf=session["checkout_csrf"])
 
     @app.route("/order/<int:order_id>")
     @login_required

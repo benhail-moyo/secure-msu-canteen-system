@@ -21,7 +21,15 @@
                 <div class="card-body">
                     <h5 class="card-title">Payment</h5>
                     <hr>
-                    {% if demo_methods %}
+                    {% if active %}
+                    <div class="alert alert-warning">
+                        Earlier order {{ active.order.order_number }} &middot; USD {{ "%.2f"|format(active.order.total_amount) }}
+                        <a class="alert-link d-block" href="{{ url_for('paynow.status', reference=active.reference) }}">Review earlier payment</a>
+                    </div>
+                    {% endif %}
+                    {% if active and not (config.EXPRESS_TEST and active.browser_url) %}
+                    <p>Check the earlier payment before paying for this cart. Your items are saved.</p>
+                    {% elif demo_methods %}
                     <form method="post">
                         <input type="hidden" name="checkout_csrf" value="{{ checkout_csrf }}">
                         <fieldset>
@@ -48,9 +56,15 @@
                                 <option value="{{ number }}">EcoCash {{ number }} &middot; {{ label }}</option>
                                 {% endfor %}
                             </optgroup>
-                            <option value="hosted">Paynow hosted checkout (merchant login)</option>
+                            {% if not active %}<option value="hosted">Paynow hosted checkout (merchant login)</option>{% endif %}
                         </select>
                         <p class="small text-muted">EcoCash uses Paynow's test service. No phone prompt or charge. InnBucks Express is unavailable in test mode.</p>
+                        {% endif %}
+                        {% if active %}
+                        <label class="d-flex gap-2 mb-3">
+                            <input type="checkbox" class="form-check-input flex-shrink-0" name="replace_hosted" value="{{ active.reference }}" required>
+                            I haven't paid the earlier order and have closed its Paynow page. Use this cart instead.
+                        </label>
                         {% endif %}
                         <button type="submit" class="btn btn-primary btn-lg w-100">Pay with Paynow &middot; USD {{ "%.2f"|format(total) }}</button>
                     </form>

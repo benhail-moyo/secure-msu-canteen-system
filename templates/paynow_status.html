@@ -3,6 +3,9 @@
 {% block content %}
 <div class="container py-5">
     <h1>Paynow payment</h1>
+    {% if session.get('cart') %}
+    <a class="btn btn-primary mb-3" href="{{ url_for('checkout') }}">Checkout current cart</a>
+    {% endif %}
     <p>Order {{ payment.order.order_number }} · USD {{ "%.2f"|format(payment.order.total_amount) }}</p>
     {% if payment.state in ('starting', 'pending', 'uncertain') %}
         <p role="status">Waiting for Paynow to confirm this payment. The collection ticket appears after confirmation.</p>

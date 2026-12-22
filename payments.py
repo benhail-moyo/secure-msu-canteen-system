@@ -184,6 +184,17 @@ def reconcile(payment, fallback_poll_url=None):
     return state
 
 
+def release_hosted(payment, provider_state):
+    """Release only a verified, unstarted sandbox checkout. Keep its callback history."""
+    if not (current_app.config.get("EXPRESS_TEST") and provider_state == "created" and payment.browser_url):
+        return False
+    released = PaynowPayment.query.filter_by(
+        order_id=payment.order_id, state="pending", open_student_id=current_user.id
+    ).update({"open_student_id": None})
+    db.session.commit()
+    return bool(released)
+
+
 @paynow.route("/<reference>", methods=["GET", "POST"])
 @login_required
 def status(reference):
@@ -204,18 +215,11 @@ def status(reference):
         if configured():
             try:
                 state = reconcile(payment)
-                if (request.form.get("action") == "switch" and current_app.config.get("EXPRESS_TEST")
-                        and state == "created" and payment.browser_url):
-                    # Keep tracking the hosted attempt. Only Paynow can cancel it.
-                    released = PaynowPayment.query.filter_by(
-                        order_id=payment.order_id, state="pending", open_student_id=current_user.id
-                    ).update({"open_student_id": None})
-                    db.session.commit()
-                    if released:
-                        if not session.get("cart"):
-                            session["cart"] = {str(i.menu_item_id): i.quantity for i in payment.order.items}
-                        session.pop("checkout_csrf", None)
-                        return redirect(url_for("checkout"), code=303)
+                if request.form.get("action") == "switch" and release_hosted(payment, state):
+                    if not session.get("cart"):
+                        session["cart"] = {str(i.menu_item_id): i.quantity for i in payment.order.items}
+                    session.pop("checkout_csrf", None)
+                    return redirect(url_for("checkout"), code=303)
             except PaynowError:
                 flash("Payment confirmation is unavailable. Check again shortly.", "warning")
         checks = request.args.get("checks", type=int)
