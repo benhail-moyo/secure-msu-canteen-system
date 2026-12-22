@@ -51,13 +51,15 @@ Click **Save**, then expand **Databases → canteen → Schemas → public → T
 
 For a development demonstration without merchant credentials, add `"PAYMENT_MODE": "simulation"` to the JSON object in `instance/paynow.json` or set the environment variable `PAYMENT_MODE=simulation`. Restart the app. Environment variables take precedence. Production rejects simulation mode.
 
-Sign in as a student or visitor, add a meal and open checkout. Choose EcoCash, InnBucks or bank card. The next screen simulates a wallet prompt, a payment code or bank approval. Select approval, decline or cancellation. Each attempt expires after five minutes. Existing high-value order email verification still applies.
+Sign in as a student or visitor, add a meal and open checkout. Choose EcoCash, InnBucks or bank card. The next screen simulates a wallet prompt, a payment code or bank approval. Confirm or cancel the payment. To exercise declines, restart with `TEST_PAYMENT_DECLINE=1`. Each attempt expires after five minutes. Existing high-value order email verification still applies.
 
 Approval clears the cart and shows a session-only, non-redeemable demo ticket. Declines and cancellations keep the cart for retry. The simulator never contacts a payment provider, collects payment credentials, records sales or sends orders to the kitchen. It does not reproduce the provider's exact screens or network timing.
 
 Set `PAYMENT_MODE` to `paynow` (the default), configure the integration below and restart to use hosted checkout. The merchant portal controls which methods are offered there. Run `python -m unittest test_payment_demo` for isolated simulation checks.
 
 ## Paynow sandbox checkout
+
+Hosted Paynow checkout is the default. Set `"PAYMENT_MODE": "paynow"` in `instance/paynow.json` if switching from the simulator. With a public Paynow URL configured, `python app.py` in development listens on `127.0.0.1:5000` with debugging and automatic reload disabled. Forward the HTTPS tunnel to this address and open the canteen through the same public URL before signing in. Restart after configuration changes. Keep the JSON file private.
 
 Create a **USD Paynow merchant integration in test mode**. Paynow controls test mode in the merchant portal. Use the test integration credentials and the email address of the merchant who created that integration. [Paynow test mode](https://developers.paynow.co.zw/docs/paynow/test_mode/)
 

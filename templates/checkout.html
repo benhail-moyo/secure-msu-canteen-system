@@ -26,7 +26,7 @@
                         <input type="hidden" name="checkout_csrf" value="{{ checkout_csrf }}">
                         <fieldset>
                             <legend class="h6">Choose a payment method</legend>
-                            <p class="text-muted small">Local simulation only. No money moves and demo tickets cannot be redeemed.</p>
+                            <p class="text-muted small">Test mode &middot; No charge</p>
                             {% for key, (name, icon) in demo_methods.items() %}
                             <label class="d-flex align-items-center gap-3 border rounded-3 p-3 mb-2">
                                 <input class="form-check-input mt-0" type="radio" name="method" value="{{ key }}" required>
@@ -35,7 +35,7 @@
                             </label>
                             {% endfor %}
                         </fieldset>
-                        <button class="btn btn-primary w-100 mt-2">Continue to simulation &middot; USD {{ "%.2f"|format(total) }}</button>
+                        <button class="btn btn-primary w-100 mt-2">Continue &middot; USD {{ "%.2f"|format(total) }}</button>
                     </form>
                     {% elif paynow_configured() %}
                     <form id="payment-form" method="POST">

@@ -2091,6 +2091,12 @@ if __name__ == "__main__":
         app = create_app()
     except OperationalError:
         raise SystemExit("Could not connect to the configured database. Check that it is running and verify your database settings.") from None
-    if is_running_from_reloader():
+    # A tunnel must never expose the development debugger.
+    if app.debug and app.config["PAYMENT_MODE"] == "paynow" and app.config["PAYNOW_PUBLIC_URL"]:
+        app.debug = False
         Thread(target=run_collection_notifications, args=(app,), daemon=True).start()
-    app.run(host="0.0.0.0", port=5000)
+        app.run(host="127.0.0.1", port=5000, use_reloader=False)
+    else:
+        if is_running_from_reloader():
+            Thread(target=run_collection_notifications, args=(app,), daemon=True).start()
+        app.run(host="0.0.0.0", port=5000)

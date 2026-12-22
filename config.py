@@ -73,6 +73,7 @@ class Config:
     ITEMS_PER_PAGE = 12
     MAX_ORDER_ITEMS = 20
 
+    TEST_PAYMENT_DECLINE = os.environ.get("TEST_PAYMENT_DECLINE") == "1"
     PAYMENT_MODE = os.environ.get("PAYMENT_MODE", "paynow")
     PAYNOW_INTEGRATION_ID = os.environ.get("PAYNOW_INTEGRATION_ID")
     PAYNOW_INTEGRATION_KEY = os.environ.get("PAYNOW_INTEGRATION_KEY")

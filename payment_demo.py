@@ -1,8 +1,12 @@
 """Session-only payment walkthrough. Never writes orders or signs tickets."""
 import secrets
+from datetime import datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 from time import time
 
-from flask import Blueprint, abort, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 from models import MenuItem, db
@@ -20,7 +24,7 @@ def begin_demo(student, cart):
     if method not in METHODS:
         raise ValueError("Choose a payment method again.")
     total = sum(db.session.get(MenuItem, int(key)).price * count for key, count in cart.items())
-    reference = "DEMO-" + secrets.token_hex(5).upper()
+    reference = "T-" + secrets.token_hex(5).upper()
     session["payment_demo"] = {
         "owner": student.id, "reference": reference, "method": method,
         "amount": format(total, ".2f"), "state": "pending",
@@ -45,14 +49,28 @@ def status(reference):
         if not secrets.compare_digest(payment["csrf"].encode(), request.form.get("csrf_token", "").encode()):
             abort(403)
         outcome = request.form.get("outcome")
-        if outcome not in ("paid", "failed", "cancelled"):
+        if outcome not in ("confirm", "cancelled"):
             abort(400)
         if payment["state"] == "pending":
+            if outcome == "confirm":
+                outcome = "failed" if current_app.config.get("TEST_PAYMENT_DECLINE") else "paid"
             if payment["cart"] != session.get("cart"):
                 outcome = "changed"
             payment["state"] = outcome
             session.modified = True
             if outcome == "paid":
+                payment["approved_at"] = time()
                 session.pop("cart", None)
         return redirect(url_for("demo.status", reference=reference), code=303)
+    if payment["state"] == "paid":
+        order = SimpleNamespace(
+            order_number=reference, ticket_code="TEST-" + reference[2:],
+            created_at=datetime.fromtimestamp(payment.get("approved_at", payment["expires"] - 300),
+                                              ZoneInfo("Africa/Harare")),
+            total_amount=Decimal(payment["amount"]),
+            items=[SimpleNamespace(menu_item=db.session.get(MenuItem, int(key)), quantity=count)
+                   for key, count in payment["cart"].items()],
+        )
+        return render_template("order_confirmation.html", order=order, preview=True,
+                               preview_code="TEST ONLY " + order.ticket_code)
     return render_template("payment_demo.html", payment=payment, method=METHODS[payment["method"]])

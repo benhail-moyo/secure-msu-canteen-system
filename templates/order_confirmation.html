@@ -4,14 +4,14 @@
 <div class="container py-3 py-lg-4">
     <div class="ticket-heading text-center mb-3">
         <div class="text-success mb-1"><i class="fas fa-circle-check fa-lg" aria-hidden="true"></i></div>
-        <h1 class="h3 mb-1">{% if signed_ticket %}Your meal ticket{% else %}Order details{% endif %}</h1>
-        <p class="text-muted mb-0">{% if signed_ticket %}Keep this ticket ready to collect your meal.{% else %}Order #{{ order.order_number }}{% endif %}</p>
+        <h1 class="h3 mb-1">{% if signed_ticket or preview %}Your meal ticket{% else %}Order details{% endif %}</h1>
+        <p class="text-muted mb-0">{% if preview %}Test &middot; Not valid for collection{% elif signed_ticket %}Keep this ticket ready to collect your meal.{% else %}Order #{{ order.order_number }}{% endif %}</p>
     </div>
 
     <section class="meal-ticket mx-auto" aria-label="Meal ticket">
-        {% if current_user.role in ['student', 'visitor'] and signed_ticket %}
+        {% if current_user.role in ['student', 'visitor'] and (signed_ticket or preview) %}
         <div class="meal-ticket-codes">
-            <div id="ticket-qr" class="ticket-qr" role="img" aria-label="Signed meal ticket QR code"></div>
+            <div id="ticket-qr" class="ticket-qr" role="img" aria-label="Meal ticket QR code"></div>
             <svg id="ticket-barcode" class="ticket-barcode" role="img" aria-label="Ticket code barcode"></svg>
         </div>
         {% endif %}
@@ -27,17 +27,17 @@
                             <p class="text-success text-uppercase fw-bold small mb-1">MSU Canteen</p>
                             <h2 class="h4 mb-0">Order #{{ order.order_number }}</h2>
                         </div>
-                        {% set shown_status = display_order_status(order) %}
+                        {% set shown_status = 'test' if preview else display_order_status(order) %}
                         <span class="badge rounded-pill bg-{% if shown_status == 'completed' %}primary{% elif shown_status == 'cancelled' %}danger{% elif shown_status == 'ready' %}success{% else %}warning{% endif %}">{{ shown_status|title }}</span>
                     </div>
 
                     <div class="ticket-meta">
                         <div><span class="ticket-label">Date</span><strong>{{ order.created_at.strftime('%d %b %Y, %I:%M %p') }}</strong></div>
                         <div><span class="ticket-label">Total</span><strong>${{ "%.2f"|format(order.total_amount) }}</strong></div>
-                        {% if current_user.role in ['student', 'visitor'] and signed_ticket %}
+                        {% if current_user.role in ['student', 'visitor'] and (signed_ticket or preview) %}
                         <div><span class="ticket-label">Ticket code</span><strong>{{ order.ticket_code }}</strong></div>
                         <div><span class="ticket-label">{% if current_user.role == "visitor" %}Visitor ID{% else %}Registration{% endif %}</span><strong>{{ current_user.student_id }}</strong></div>
-                        <div class="ticket-expiry"><span class="ticket-label">Expires</span><strong>{{ expires_at.strftime('%d %b %Y at %H:%M') }} (Zimbabwe time)</strong></div>
+                        {% if not preview %}<div class="ticket-expiry"><span class="ticket-label">Expires</span><strong>{{ expires_at.strftime('%d %b %Y at %H:%M') }} (Zimbabwe time)</strong></div>{% endif %}
                         {% endif %}
                     </div>
 
@@ -49,9 +49,9 @@
                             {% endfor %}
                         </div>
                     </div>
-                    {% if current_user.role in ['student', 'visitor'] and signed_ticket %}
-                    <p class="small text-muted mt-2 mb-2">Show the QR code or barcode to staff. This ticket can be collected once.</p>
-                    <button type="button" id="download-ticket" class="btn btn-success btn-sm" disabled><i class="fas fa-download me-2"></i>Download ticket (PNG)</button>
+                    {% if current_user.role in ['student', 'visitor'] and (signed_ticket or preview) %}
+                    {% if not preview %}<p class="small text-muted mt-2 mb-2">Show the QR code or barcode to staff. This ticket can be collected once.</p>
+                    <button type="button" id="download-ticket" class="btn btn-success btn-sm" disabled><i class="fas fa-download me-2"></i>Download ticket (PNG)</button>{% endif %}
                     {% endif %}
                 </div>
             </details>
@@ -67,7 +67,7 @@
 {% block extra_js %}
 <script>
 const ticketOrderDetails = document.querySelector('.ticket-order-details');
-if (ticketOrderDetails) {
+if (ticketOrderDetails && {{ "false" if preview else "true" }}) {
     const smallTicketScreen = window.matchMedia('(max-width: 767.98px)');
     const syncTicketDetails = event => {
         ticketOrderDetails.open = !event.matches;
@@ -76,13 +76,13 @@ if (ticketOrderDetails) {
     smallTicketScreen.addEventListener('change', syncTicketDetails);
 }
 </script>
-{% if current_user.role in ['student', 'visitor'] and signed_ticket %}
+{% if current_user.role in ['student', 'visitor'] and (signed_ticket or preview) %}
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.12.1/dist/JsBarcode.all.min.js"></script>
 <script>
 const ticketCode = {{ order.ticket_code|tojson }};
-const signedTicket = {{ signed_ticket|tojson }};
-if (window.QRCode) new QRCode(document.getElementById('ticket-qr'), {text: signedTicket, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.L});
+const ticketPayload = {{ (preview_code if preview else signed_ticket)|tojson }};
+if (window.QRCode) new QRCode(document.getElementById('ticket-qr'), {text: ticketPayload, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.L});
 if (window.JsBarcode) JsBarcode('#ticket-barcode', ticketCode, {format: 'CODE128', width: 1.5, height: 42, margin: 0});
 const downloadButton = document.getElementById('download-ticket');
 const qrContainer = document.getElementById('ticket-qr');
@@ -92,6 +92,7 @@ function readyQr() {
   const qrCanvas = qrContainer.querySelector('canvas');
   return qrImage && qrImage.complete && qrImage.naturalWidth ? qrImage : qrCanvas;
 }
+{% if not preview %}
 const qrWatcher = setInterval(() => {
   if (readyQr() && barcodeElement.querySelector('rect')) {
     downloadButton.disabled = false;
@@ -146,6 +147,7 @@ downloadButton.addEventListener('click', async () => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, 'image/png');
 });
+{% endif %}
 </script>
 {% endif %}
 {% endblock %}

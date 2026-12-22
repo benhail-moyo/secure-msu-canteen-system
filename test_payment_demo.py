@@ -27,7 +27,7 @@ class PaymentDemoTest(unittest.TestCase):
             session["cart"] = {self.item: 1}
 
     def start(self, method):
-        self.assertIn(b"Local simulation", self.client.get("/checkout").data)
+        self.assertIn(b"Test mode", self.client.get("/checkout").data)
         with self.client.session_transaction() as session:
             token = session["checkout_csrf"]
         result = self.client.post("/checkout", data={"checkout_csrf": token, "method": method})
@@ -42,10 +42,15 @@ class PaymentDemoTest(unittest.TestCase):
                 with self.subTest(method=method, outcome=outcome):
                     self.reset_cart()
                     url, csrf = self.start(method)
-                    data = {"csrf_token": csrf, "outcome": outcome}
+                    self.app.config["TEST_PAYMENT_DECLINE"] = outcome == "failed"
+                    data = {"csrf_token": csrf, "outcome": "cancelled" if outcome == "cancelled" else "confirm"}
                     result = self.client.post(url, data=data, follow_redirects=True)
                     self.assertEqual(result.status_code, 200)
-                    self.assertEqual(b"Demo ticket #" in result.data, outcome == "paid")
+                    self.assertEqual(b"Your meal ticket" in result.data, outcome == "paid")
+                    if outcome == "paid":
+                        for marker in (b'id="ticket-qr"', b'id="ticket-barcode"', b'TEST ONLY', b'ticket-item'):
+                            self.assertIn(marker, result.data)
+                        self.assertNotIn(b'id="download-ticket"', result.data)
                     self.client.post(url, data={"csrf_token": csrf, "outcome": "cancelled"})
                     with self.client.session_transaction() as session:
                         self.assertEqual(session["payment_demo"]["state"], outcome)
@@ -57,10 +62,10 @@ class PaymentDemoTest(unittest.TestCase):
     def test_invalid_and_expired(self):
         self.reset_cart()
         url, csrf = self.start("card")
-        self.assertEqual(self.client.post(url, data={"outcome": "paid"}).status_code, 403)
+        self.assertEqual(self.client.post(url, data={"outcome": "confirm"}).status_code, 403)
         with self.client.session_transaction() as session:
             session["payment_demo"] = dict(session["payment_demo"], expires=0)
-        response = self.client.post(url, data={"csrf_token": csrf, "outcome": "paid"}, follow_redirects=True)
+        response = self.client.post(url, data={"csrf_token": csrf, "outcome": "confirm"}, follow_redirects=True)
         self.assertIn(b"Payment expired", response.data)
 
     def test_cart_changed(self):
@@ -68,7 +73,7 @@ class PaymentDemoTest(unittest.TestCase):
         url, csrf = self.start("innbucks")
         with self.client.session_transaction() as session:
             session["cart"] = {self.item: 2}
-        result = self.client.post(url, data={"csrf_token": csrf, "outcome": "paid"}, follow_redirects=True)
+        result = self.client.post(url, data={"csrf_token": csrf, "outcome": "confirm"}, follow_redirects=True)
         self.assertIn(b"Your cart changed", result.data)
 
     def test_paynow_mode_has_no_demo_route(self):
