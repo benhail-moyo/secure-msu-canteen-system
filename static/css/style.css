@@ -1019,45 +1019,26 @@ body[data-theme="dark"] .form-check-input:not(:checked) {
 
 /* Shared campus navigation and surfaces */
 body {
-    --msu-blue: #224fa6;
-    --primary-color: var(--msu-blue);
-    --ink: #102b50;
-    --accent: #204ea3;
-    --gold: #ffce61;
-    --card-border: #dde4ef;
-    --panel-muted: #f1f5fb;
-    --bs-primary-rgb: 32, 78, 163;
-    --bs-secondary-color: #54657a;
     display: flex;
     flex-direction: column;
     min-height: 100vh;
-    color: #192e48;
-    background: #f5f7fb;
     font-family: system-ui, sans-serif;
     overflow-wrap: anywhere;
 }
-body[data-theme="dark"] {
-    --accent: #a9caff;
-    --bs-primary-rgb: 169, 202, 255;
-    --bs-secondary-color: #c1cede;
-    --body-muted-color: #c1cede;
-}
 main { flex: 1; }
 .skip-link:focus { padding: .75rem; background: var(--card-bg); }
-.navbar.navbar-expand-lg, .site-footer {
-    background: var(--ink) !important;
-    color: white;
+.navbar.navbar-expand-lg {
+    background-color: var(--primary-color) !important;
     padding-block: 1rem;
 }
+.navbar-toggler { border-color: rgba(255, 255, 255, .5) !important; }
 .navbar .navbar-brand, .navbar .nav-link { color: white !important; }
-.navbar-brand i, .site-footer h5 { color: var(--gold); }
 .navbar .nav-link {
     border-radius: .65rem;
     padding: .6rem .85rem !important;
     font-weight: 500;
 }
 .navbar .nav-link:is(:hover, [aria-current]) { background: #ffffff22; }
-.navbar .nav-link[aria-current] { color: var(--gold) !important; }
 .site-footer { margin-top: 2rem; padding-top: 2rem; }
 h1, h2, h3, h4, h5, .card-title {
     font-weight: 700;
@@ -1081,36 +1062,36 @@ main .card {
 }
 .btn { font-weight: 600; }
 .btn-sm { padding: .42rem .7rem; }
-.btn-primary, .btn-outline-primary {
-    --bs-btn-hover-bg: #153d85;
-    --bs-btn-hover-border-color: #153d85;
-    --bs-btn-active-bg: var(--msu-blue);
-    --bs-btn-active-border-color: var(--msu-blue);
+.btn-primary {
+    background-color: var(--msu-blue);
+    border-color: var(--msu-blue);
 }
-.btn-primary { --bs-btn-bg: var(--msu-blue); --bs-btn-border-color: var(--msu-blue); }
-.btn-outline-primary { --bs-btn-color: var(--accent); --bs-btn-border-color: var(--accent); }
+.btn-primary:hover {
+    background-color: #0004f8;
+    border-color: #0319d8;
+}
 .form-label { font-weight: 600; }
 main :focus-visible, .navbar :focus-visible {
-    outline: 3px solid #e59709 !important;
+    outline: 3px solid var(--msu-gold) !important;
     outline-offset: 3px;
 }
 .table { vertical-align: middle; font-variant-numeric: tabular-nums; }
 .table > :is(thead,tbody) > tr > * { padding: .9rem; }
 .table thead th { background: var(--panel-muted); font-size: .86rem; white-space: nowrap; }
-.msu-logo { width: min(100%, 175px); }
+.msu-logo { width: 100%; }
 
 /* Food browsing */
 .campus-hero {
     display: grid;
     grid-template-columns: 55% 45%;
-    background: linear-gradient(115deg, #112d55, #214b85);
+    background: linear-gradient(135deg, var(--msu-blue), #0415ff);
     color: white;
     overflow: hidden;
     border-radius: 1.6rem;
 }
 .campus-hero > div:first-child { padding: clamp(1.6rem, 5vw, 4.5rem); }
 .campus-hero .eyebrow {
-    color: var(--gold);
+    color: var(--msu-gold);
     font-size: .78rem;
     font-weight: 700;
     letter-spacing: .13em;
@@ -1118,8 +1099,7 @@ main :focus-visible, .navbar :focus-visible {
 }
 .campus-hero h1 { font-size: clamp(2.4rem, 5vw, 4.7rem); line-height: 1.04; }
 .campus-hero p { max-width: 38ch; margin-block: 0 1.5rem; font-size: 1.1rem; }
-.campus-hero .btn { background: var(--gold); color: var(--ink); padding: .8rem 1.4rem; }
-.campus-hero .btn:hover { background: #ffe19e; }
+.campus-hero .btn { padding: .8rem 1.4rem; }
 .meal-gallery {
     display: grid;
     grid-template-columns: 3fr 2fr;
@@ -1160,14 +1140,14 @@ main :focus-visible, .navbar :focus-visible {
     gap: 1rem;
     justify-content: space-between;
     align-items: center;
-    border-left: .32rem solid var(--gold);
+    border-left: .32rem solid var(--msu-gold);
     padding-left: 1rem;
 }
 .dashboard .d-grid .btn {
     display: flex;
     align-items: center;
     text-align: left;
-    color: var(--accent);
+    color: var(--bs-body-color);
     background: var(--panel-muted);
     border-color: transparent;
     padding: .95rem;
