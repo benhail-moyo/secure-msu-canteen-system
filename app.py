@@ -11,6 +11,7 @@ from datetime import datetime, time, timedelta
 from threading import Thread
 from account_access import PRIVILEGED, STAFF_ROLES, configure_session_key, privileged_login, register_access, require_csrf
 from payment_demo import demo, begin_demo, METHODS
+from payment_notices import prepare_notice, send_payment_notices
 from payments import reconcile, release_hosted, ECOCASH_TEST_NUMBERS, paynow, configured as paynow_configured, register_payment, PaynowError, PaynowRejected
 from time import sleep
 from zoneinfo import ZoneInfo
@@ -94,6 +95,8 @@ def create_app(config_name=None):
     app.ticket_private_key = load_private_key(app)
 
     db.init_app(app)
+    # SMTP debug output includes authentication data and email contents.
+    app.config["MAIL_DEBUG"] = False
     mail.init_app(app)
 
     login_manager = LoginManager()
@@ -524,6 +527,7 @@ def register_routes(app):
         order.total_amount = total
         payment = PaynowPayment(order=order, open_student_id=student.id, reference=reference)
         db.session.add(payment)
+        prepare_notice(payment)
         try:
             db.session.commit()
         except IntegrityError:
@@ -2082,9 +2086,10 @@ def run_collection_notifications(app):
     while True:
         try:
             with app.app_context():
+                send_payment_notices(mail)
                 send_collection_reminders(app, mail)
         except Exception:
-            app.logger.exception("Collection notification worker failed")
+            app.logger.exception("Canteen notification worker failed")
         sleep(30)
 
 

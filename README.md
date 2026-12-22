@@ -86,6 +86,12 @@ For hosted checkout:
 
 If initiation times out, use **Check payment status** before attempting another charge. Check the Paynow merchant portal if the order remains unresolved. [Paynow status polling](https://developers.paynow.co.zw/docs/paynow/polling_status/)
 
+## Paynow email confirmations
+
+The ordering account receives an email with the order number, amount and reference when Paynow confirms success, failure or cancellation. Pending or uncertain payments wait for confirmation. Collection reminders are separate.
+
+The local app starts the notification worker automatically. For a deployed server, run `python -m flask --app app collection-notifications` as a persistent worker with the same database and mail configuration. It checks every 30 seconds and retries mail failures after five minutes. Delivery status is stored in `payment_notices`.
+
 ## Admin and staff access
 
 Configure `MAIL_USERNAME`, `MAIL_PASSWORD`, and the SMTP settings for email verification. Set `ACCOUNT_PUBLIC_URL` to the HTTPS canteen origin when sharing invitations from a deployed app. Configure a unique `SECRET_KEY` of at least 32 characters in production.

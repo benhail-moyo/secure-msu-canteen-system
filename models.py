@@ -248,6 +248,16 @@ class PaynowPayment(db.Model):
     order = db.relationship("Order", backref=db.backref("paynow_payment", uselist=False))
 
 
+class PaymentNotice(db.Model):
+    __tablename__ = "payment_notices"
+
+    order_id = db.Column(db.Integer, db.ForeignKey("paynow_payments.order_id"), primary_key=True)
+    recipient = db.Column(db.String(120), nullable=False)
+    attempted_at = db.Column(db.DateTime)
+    sent_at = db.Column(db.DateTime)
+    payment = db.relationship("PaynowPayment", backref=db.backref("notice", uselist=False))
+
+
 class StaffInvitation(db.Model):
     __tablename__ = "staff_invitations"
 

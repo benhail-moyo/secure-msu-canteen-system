@@ -11,6 +11,7 @@ import requests
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
+from payment_notices import prepare_notice
 from models import Order, PaynowPayment, db
 
 paynow = Blueprint("paynow", __name__, url_prefix="/payments/paynow")
@@ -137,6 +138,7 @@ def reconcile(payment, fallback_poll_url=None):
         ).update({"state": "failed", "open_student_id": None}, synchronize_session=False)
         if changed:
             payment.order.status = "cancelled"
+            prepare_notice(payment)
         db.session.commit()
         return
     try:
@@ -162,6 +164,8 @@ def reconcile(payment, fallback_poll_url=None):
     if payment.provider_reference and payment.provider_reference != reference:
         db.session.rollback()
         raise PaynowError("Paynow reference changed.")
+    if payment.state in ACTIVE_STATES:
+        prepare_notice(payment)
     payment.provider_reference = reference
     payment.poll_url = poll_url
     if state in PAID_STATES and payment.state in ACTIVE_STATES | {"disputed"}:

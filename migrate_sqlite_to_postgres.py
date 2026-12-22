@@ -36,7 +36,7 @@ def migrate(source_path, destination_url):
             source_schema = inspect(read)
             for table in tables:
                 if not source_schema.has_table(table.name):
-                    if table.name in {"paynow_payments", "staff_invitations", "staff_audit_events"}:
+                    if table.name in {"payment_notices", "paynow_payments", "staff_invitations", "staff_audit_events"}:
                         continue
                     raise ValueError(f"SQLite table {table.name} is missing.")
                 source_columns = {column["name"] for column in source_schema.get_columns(table.name)}
