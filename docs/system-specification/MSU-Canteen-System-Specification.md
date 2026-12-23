@@ -104,6 +104,26 @@ The following tests are requirements for acceptance of a production implementati
 
 ## 6. Requirements and design decisions to settle before production
 
+## 6.1 Proposed university integration — student account creation
+
+The canteen application must not connect directly to the university database or receive university database credentials. The university exposes one HTTPS identity endpoint (or an existing campus identity provider) and the canteen backend makes one request at signup. This is the only university call required for the initial account flow; student profile fields are returned together, avoiding separate lookups for identity, department, and status.
+
+Recommended contract, subject to the university's existing identity standard:
+
+| Direction | Request | Response |
+|---|---|---|
+| Canteen backend → university | `POST /v1/student/verify` with student email and password over TLS; credentials are sent only to the university endpoint and are never logged or stored by the canteen. | On success, a short-lived signed identity assertion containing `sub` (stable student ID), verified email, given name, family name, department, and `student_status`; on failure, a generic `401`. |
+
+Example success response: `{"assertion":"<signed short-lived token>"}`. The canteen validates the assertion signature, issuer, audience, expiry, and nonce locally, then uses its claims to populate the existing student registration form. It stores only the local account fields it needs (student ID, name, email, department, local password hash if local canteen passwords remain, and optional phone supplied by the student). No second university request is needed to fetch the profile. If the university supports OAuth/OIDC, use Authorization Code with PKCE and the user signs in at the university; the canteen must not collect the university password. The `POST` contract is a fallback for a university-managed verification service, not a reason to build a password-checking service over direct database access.
+
+The current implementation provides an opt-in local sandbox provider with a local fixture file and signed assertions. Set `UNIVERSITY_IDENTITY_MODE=sandbox`, set a random `UNIVERSITY_ASSERTION_KEY` (at least 32 random bytes), and copy `instance/university-sandbox.example.json` to the configured `UNIVERSITY_SANDBOX_FILE`. Keep that file out of source control and use demo-only credentials. Registration uses the same assertion validator as the remote boundary. Production defaults to `disabled`, so signup fails closed until university identity is configured. The current remote HTTP transport is intentionally not enabled because the university has not published its endpoint contract; configure it only after agreeing on OIDC or a signed response protocol. Do not send portal passwords to the eventual service unless University IT explicitly provides a password-verification service; OIDC or one-time portal enrollment codes are preferred.
+
+The student portal's “create canteen account” action should use a one-time, short-lived, single-use enrollment code bound to the student ID and canteen audience. The student enters their university email and this code in the canteen system; this avoids asking for or handling their portal password. If the portal cannot issue enrollment codes, use the university login redirect (OIDC) as the preferred fallback. Do not accept a student-supplied student ID, name, or department as authoritative. Profile values come from the verified assertion; phone remains student-provided and optional. Existing email verification may remain as a canteen contact check, but it is not a substitute for university identity verification.
+
+The canteen should create its local account only after successful assertion validation, reject duplicate university subject/email, and give generic errors for invalid or expired credentials. University data is not fetched on later logins or menu/order activity. Any later need to check current enrollment would be a separate requirement and is deliberately excluded from signup scope.
+
+**Minimum university dependency:** one identity endpoint/provider, one response carrying all signup fields, and no access to university tables. The university owns credential validation and attribute release; the canteen owns its account, password/session, and canteen data. Required details to agree with university IT are issuer/base URL, protocol (existing OIDC preferred), claim names, signing keys/discovery URL, allowed audience, enrollment-code policy if used, and service availability/error behavior.
+
 | Priority | Decision / requirement | Reason from current implementation |
 |---|---|---|
 | Critical | Define real payment provider(s), confirmation state, webhook signature verification, idempotency, failed/refunded payments, and reconciliation. | Demo checkout marks an order paid without transferring funds; editing paid order items changes totals without a payment adjustment. |

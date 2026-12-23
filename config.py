@@ -81,6 +81,14 @@ class Config:
     PAYNOW_PUBLIC_URL = os.environ.get("PAYNOW_PUBLIC_URL", "").rstrip("/")
     ACCOUNT_PUBLIC_URL = os.environ.get("ACCOUNT_PUBLIC_URL", "").rstrip("/")
 
+    # Local sandbox is opt-in; production defaults to disabled/fail-closed.
+    UNIVERSITY_IDENTITY_MODE = os.environ.get("UNIVERSITY_IDENTITY_MODE", "disabled")
+    UNIVERSITY_IDENTITY_URL = os.environ.get("UNIVERSITY_IDENTITY_URL", "")
+    UNIVERSITY_ASSERTION_KEY = os.environ.get("UNIVERSITY_ASSERTION_KEY", "")
+    UNIVERSITY_ISSUER = os.environ.get("UNIVERSITY_ISSUER", "msu-university-identity")
+    UNIVERSITY_AUDIENCE = os.environ.get("UNIVERSITY_AUDIENCE", "msu-canteen")
+    UNIVERSITY_SANDBOX_FILE = os.environ.get("UNIVERSITY_SANDBOX_FILE", str(Path(__file__).resolve().parent / "instance" / "university-sandbox.json"))
+
     # Email configuration for 2FA
     # Port 465 uses implicit SSL (MAIL_USE_SSL=True).
     # Port 587 uses STARTTLS (MAIL_USE_TLS=True). Never mix the two.

@@ -31,13 +31,13 @@
                         <div class="row">
                             <div class="col-md-6 mb-3" id="student_id_group">
                                 <label for="student_id" class="form-label" id="student_id_label">Student ID</label>
-                                <input type="text" class="form-control" id="student_id" name="student_id"
+                                <input type="text" class="form-control" id="student_id" name="student_id" readonly
                                        value="{{ request.form.get('student_id', '') }}"
                                        placeholder="e.g. R210001X" required>
                             </div>
                             <div class="col-md-6 mb-3" id="name_group">
                                 <label for="name" class="form-label">Full Name</label>
-                                <input type="text" class="form-control" id="name" name="name"
+                                <input type="text" class="form-control" id="name" name="name" readonly
                                        value="{{ request.form.get('name', '') }}" placeholder="e.g. Jane Doe" required>
                             </div>
                         </div>
@@ -47,6 +47,12 @@
                             <input type="email" class="form-control" id="email" name="email"
                                    value="{{ request.form.get('email', '') }}" required>
                             <small class="text-muted" id="email_help">Use your MSU student email (e.g., student@msu.ac.zw)</small>
+                        </div>
+
+                        <div class="mb-3" id="university_auth_group">
+                            <label for="university_password" class="form-label">University portal password</label>
+                            <input type="password" class="form-control" id="university_password" name="university_password" autocomplete="current-password">
+                            <small class="text-muted">Used only to verify your student identity. It is not saved by the canteen.</small>
                         </div>
 
                         <div class="row">
@@ -80,7 +86,7 @@
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label for="department" class="form-label" id="department_label">Department</label>
-                                <input type="text" class="form-control" id="department" name="department"
+                                <input type="text" class="form-control" id="department" name="department" readonly
                                        value="{{ request.form.get('department', '') }}" placeholder="e.g. Information Systems">
                             </div>
                             <div class="col-md-6 mb-3">

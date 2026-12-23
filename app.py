@@ -29,6 +29,7 @@ from config import config, load_local_mail_config, load_local_paynow_config
 from models import db, Student, Category, MenuItem, Order, OrderItem, Feedback, Alert, PasswordResetToken, CollectionWindow, PaynowPayment, StaffAuditEvent
 from tickets import load_private_key, issue_ticket, verify_ticket_payload, expiry_for
 from collection import CLOSED_ORDER_STATES, collection_status, open_until, send_collection_reminders, ticket_problem
+from university_identity import UniversityIdentity, IdentityError
 
 mail = Mail()
 
@@ -598,6 +599,19 @@ def register_routes(app):
             department = (request.form.get("department") or "").strip()
             phone = (request.form.get("phone") or "").strip()
             confirm_password = request.form.get("confirm_password")
+            university_password = request.form.get("university_password") or ""
+
+            if account_type == "student":
+                try:
+                    identity = UniversityIdentity(app.config).authenticate(email, university_password)
+                except IdentityError as exc:
+                    app.logger.info("University identity verification rejected during signup")
+                    flash(str(exc), "danger")
+                    return render_template("register.html")
+                student_id = identity["sub"].strip()
+                name = f"{identity['given_name'].strip()} {identity['family_name'].strip()}"
+                email = identity["email"].strip().lower()
+                department = identity["department"].strip()
 
             if account_type == "visitor":
                 student_id = ""
